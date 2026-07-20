@@ -1,0 +1,2 @@
+# Optional: run tests before push
+# pnpm test

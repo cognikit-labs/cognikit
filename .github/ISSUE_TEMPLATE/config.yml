@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discussions
+    url: https://github.com/cognikit-labs/cognikit/discussions
+    about: Ask questions and share ideas
+  - name: Contributing Guide
+    url: https://github.com/cognikit-labs/cognikit/blob/main/CONTRIBUTING.md
+    about: Read before opening a PR
+  - name: Security Vulnerability
+    url: https://github.com/cognikit-labs/cognikit/security/advisories/new
+    about: Report security issues privately

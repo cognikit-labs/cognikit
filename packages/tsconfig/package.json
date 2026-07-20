@@ -1,0 +1,17 @@
+{
+  "name": "@cognikit/tsconfig",
+  "version": "0.0.0",
+  "private": true,
+  "exports": {
+    "./base.json": "./tsconfig.base.json",
+    "./react.json": "./tsconfig.react.json"
+  },
+  "scripts": {
+    "build": "echo 'No build needed for tsconfig'",
+    "dev": "echo 'No dev needed for tsconfig'",
+    "lint": "echo 'No lint needed for tsconfig'",
+    "typecheck": "echo 'No typecheck needed for tsconfig'",
+    "test": "echo 'No tests for tsconfig'",
+    "clean": "echo 'No clean needed for tsconfig'"
+  }
+}

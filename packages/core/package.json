@@ -1,8 +1,23 @@
 {
   "name": "@cognikit/core",
-  "version": "0.0.0",
+  "version": "0.1.1",
+  "description": "Core runtime for CogniKit.",
+  "license": "MIT",
   "private": false,
   "type": "module",
+  "homepage": "https://github.com/cognikit-labs/cognikit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cognikit-labs/cognikit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cognikit-labs/cognikit/issues"
+  },
+  "keywords": ["ai", "sdk", "react", "typescript", "frontend", "llm", "agent", "copilot"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": ["dist", "README.md", "LICENSE"],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,7 +28,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "pnpm clean && tsc -b",
     "dev": "tsc -b --watch",
     "lint": "biome check src",
     "typecheck": "tsc --noEmit",
@@ -21,7 +36,11 @@
     "test:watch": "vitest",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
+  "dependencies": {
+    "xstate": "^5.19.0"
+  },
   "devDependencies": {
+    "@vitest/coverage-v8": "^3.2.7",
     "vitest": "^3.1.1"
   }
 }

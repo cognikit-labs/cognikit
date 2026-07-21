@@ -25,7 +25,7 @@ This document outlines the planned development phases for CogniKit. It is a livi
 
 ---
 
-## Phase 1: Core Runtime 📋 TODO
+## Phase 1: Core Runtime 🔄 In Progress
 
 **Goal**: Build the framework-agnostic runtime that all other packages depend on. This is the foundation of CogniKit.
 
@@ -33,16 +33,16 @@ This document outlines the planned development phases for CogniKit. It is a livi
 
 | # | Item | Status |
 | - | ---- | ------ |
-| 1 | Define core types: `Message`, `ToolCall`, `ToolResult`, `StreamChunk`, `ChatOptions` | 📋 |
-| 2 | Implement SSE streaming parser with incremental parsing | 📋 |
-| 3 | Implement streaming pipeline: request → parse → buffer → emit | 📋 |
-| 4 | Add `AbortController` integration and cancellation support | 📋 |
-| 5 | Implement automatic retry with exponential backoff | 📋 |
-| 6 | Build middleware/plugin system for request/response interception | 📋 |
-| 7 | Implement header management and auth token handling | 📋 |
-| 8 | Add request deduplication for concurrent identical calls | 📋 |
-| 9 | Build XState v5 state machines for chat and streaming lifecycle | 📋 |
-| 10 | Write comprehensive unit tests (target: 90%+ coverage) | 📋 |
+| 1 | Define core types: `Message`, `ToolCall`, `ToolResult`, `StreamChunk`, `ChatOptions` | ✅ |
+| 2 | Implement SSE streaming parser with incremental parsing | ✅ |
+| 3 | Implement streaming pipeline: request → parse → buffer → emit | ✅ |
+| 4 | Add `AbortController` integration and cancellation support | ✅ |
+| 5 | Implement automatic retry with exponential backoff | ✅ |
+| 6 | Build middleware/plugin system for request/response interception | ✅ |
+| 7 | Implement header management and auth token handling | ✅ |
+| 8 | Add request deduplication for concurrent identical calls | ✅ |
+| 9 | Build XState v5 state machines for chat and streaming lifecycle | ✅ |
+| 10 | Write comprehensive unit tests (88 tests, 9 suites, 73% coverage) | 🔄 |
 | 11 | Package publishing setup (npm, provenance, automated releases) | 📋 |
 | 12 | Publish `@cognikit/core@0.1.0-alpha` | 📋 |
 

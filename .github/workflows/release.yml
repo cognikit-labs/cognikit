@@ -4,7 +4,10 @@ on:
   push:
     branches:
       - main
-
+    paths:
+      - "packages/**"
+      - ".changeset/**"
+      - "pnpm-lock.yaml"
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
 

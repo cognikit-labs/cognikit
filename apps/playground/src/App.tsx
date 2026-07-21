@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from 'react';
 
 interface PackageInfo {
   name: string;
@@ -6,31 +6,29 @@ interface PackageInfo {
   description: string;
 }
 
-const PACKAGE_LIST: Omit<PackageInfo, "version">[] = [
-  { name: "@cognikit/core", description: "Core primitives for AI applications" },
-  { name: "@cognikit/react", description: "React hooks and components" },
-  { name: "@cognikit/utils", description: "Shared utility functions" },
-  { name: "@cognikit/adapters", description: "Provider adapters" },
-  { name: "@cognikit/types", description: "Shared TypeScript types" },
-  { name: "@cognikit/tsconfig", description: "Shared TS config presets" },
+const PACKAGE_LIST: Omit<PackageInfo, 'version'>[] = [
+  { name: '@cognikit/core', description: 'Core primitives for AI applications' },
+  { name: '@cognikit/react', description: 'React hooks and components' },
+  { name: '@cognikit/utils', description: 'Shared utility functions' },
+  { name: '@cognikit/adapters', description: 'Provider adapters' },
+  { name: '@cognikit/types', description: 'Shared TypeScript types' },
+  { name: '@cognikit/tsconfig', description: 'Shared TS config presets' },
 ];
 
-async function resolvePackageVersion(
-  pkg: Omit<PackageInfo, "version">,
-): Promise<PackageInfo> {
+async function resolvePackageVersion(pkg: Omit<PackageInfo, 'version'>): Promise<PackageInfo> {
   try {
     const mod = await import(/* @vite-ignore */ `${pkg.name}/package.json`);
-    return { ...pkg, version: mod.version ?? "workspace" };
+    return { ...pkg, version: mod.version ?? 'workspace' };
   } catch {
     // Package may not be built yet – fallback gracefully
-    return { ...pkg, version: "—" };
+    return { ...pkg, version: '—' };
   }
 }
 
 export default function App() {
   const [packages, setPackages] = useState<PackageInfo[]>([]);
-  const [input, setInput] = useState("");
-  const [response, setResponse] = useState("");
+  const [input, setInput] = useState('');
+  const [response, setResponse] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -41,11 +39,11 @@ export default function App() {
     if (!input.trim()) return;
 
     setLoading(true);
-    setResponse("");
+    setResponse('');
 
     // Simulate a streaming response
     const demoResponse =
-      "This is a demo response from the CogniKit Playground. In production, this would stream tokens from your configured AI provider using @cognikit/core and @cognikit/react.";
+      'This is a demo response from the CogniKit Playground. In production, this would stream tokens from your configured AI provider using @cognikit/core and @cognikit/react.';
 
     let i = 0;
     const interval = setInterval(() => {
@@ -59,7 +57,7 @@ export default function App() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
@@ -72,17 +70,15 @@ export default function App() {
         <div className="header-badge">Playground</div>
         <h1 className="header-title">CogniKit</h1>
         <p className="header-subtitle">
-          Experiment with CogniKit packages in real time. Test providers, hooks,
-          and streaming responses.
+          Experiment with CogniKit packages in real time. Test providers, hooks, and streaming
+          responses.
         </p>
       </header>
 
       {/* Workspace Packages */}
       <section className="card">
         <h2 className="card-title">Workspace Packages</h2>
-        <p className="card-subtitle">
-          Packages available in this monorepo workspace.
-        </p>
+        <p className="card-subtitle">Packages available in this monorepo workspace.</p>
         <div className="table-wrapper">
           <table>
             <thead>
@@ -99,7 +95,7 @@ export default function App() {
                     <code>{pkg.name}</code>
                   </td>
                   <td>
-                    {pkg.version === "—" ? (
+                    {pkg.version === '—' ? (
                       <span className="version-na">not built</span>
                     ) : (
                       <span className="version-badge">{pkg.version}</span>
@@ -125,22 +121,15 @@ export default function App() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
           />
-          <button
-            className="btn-send"
-            onClick={handleSend}
-            disabled={loading}
-            type="button"
-          >
-            {loading ? "..." : "Send →"}
+          <button className="btn-send" onClick={handleSend} disabled={loading} type="button">
+            {loading ? '...' : 'Send →'}
           </button>
         </div>
         <div className="response-area">
           {response ? (
             <p>{response}</p>
           ) : (
-            <p className="response-placeholder">
-              Responses will appear here...
-            </p>
+            <p className="response-placeholder">Responses will appear here...</p>
           )}
         </div>
       </section>
@@ -148,14 +137,14 @@ export default function App() {
       {/* Footer */}
       <footer className="footer">
         <p>
-          Built with{" "}
+          Built with{' '}
           <a href="https://vitejs.dev" target="_blank" rel="noreferrer">
             Vite
-          </a>{" "}
-          +{" "}
+          </a>{' '}
+          +{' '}
           <a href="https://react.dev" target="_blank" rel="noreferrer">
             React 19
-          </a>{" "}
+          </a>{' '}
           • CogniKit Monorepo
         </p>
       </footer>

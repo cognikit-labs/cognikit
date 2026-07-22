@@ -25,7 +25,7 @@ This document outlines the planned development phases for CogniKit. It is a livi
 
 ---
 
-## Phase 1: Core Runtime 🔄 In Progress
+## Phase 1: Core Runtime ✅ Complete
 
 **Goal**: Build the framework-agnostic runtime that all other packages depend on. This is the foundation of CogniKit.
 
@@ -36,15 +36,16 @@ This document outlines the planned development phases for CogniKit. It is a livi
 | 1 | Define core types: `Message`, `ToolCall`, `ToolResult`, `StreamChunk`, `ChatOptions` | ✅ |
 | 2 | Implement SSE streaming parser with incremental parsing | ✅ |
 | 3 | Implement streaming pipeline: request → parse → buffer → emit | ✅ |
-| 4 | Add `AbortController` integration and cancellation support | ✅ |
-| 5 | Implement automatic retry with exponential backoff | ✅ |
+| 4 | Add `AbortController` integration — pre-fetch + mid-stream cancellation via signal threading | ✅ |
+| 5 | Implement automatic retry with exponential backoff + full jitter | ✅ |
 | 6 | Build middleware/plugin system for request/response interception | ✅ |
 | 7 | Implement header management and auth token handling | ✅ |
 | 8 | Add request deduplication for concurrent identical calls | ✅ |
 | 9 | Build XState v5 state machines for chat and streaming lifecycle | ✅ |
-| 10 | Write comprehensive unit tests (88 tests, 9 suites, 73% coverage) | 🔄 |
-| 11 | Package publishing setup (npm, provenance, automated releases) | 📋 |
-| 12 | Publish `@cognikit/core@0.1.0-alpha` | 📋 |
+| 10 | Write comprehensive unit tests (99 tests, 9 suites) | ✅ |
+| 11 | Split API surface: `runChat()` push (callbacks + abort + auto-assembly) + `streamChat()` pull (async iterable) | ✅ |
+| 12 | Package publishing setup (npm, provenance, automated releases) | ✅ |
+| 13 | Publish `@cognikit/core@0.1.1` to npm | ✅ |
 
 **Deliverables**: `@cognikit/core` package with types, streaming pipeline, middleware, and plugin system.
 

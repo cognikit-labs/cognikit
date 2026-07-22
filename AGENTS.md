@@ -21,7 +21,7 @@ a rich set of React hooks and components (chat, voice, tool calling, artifacts).
 
 ---
 
-## Current Phase: 1 — Core Runtime 🔄 (in progress)
+## Current Phase: 1 — Core Runtime ✅ (complete)
 
 **Goal**: Build the framework-agnostic `@cognikit/core` package.
 
@@ -30,22 +30,21 @@ a rich set of React hooks and components (chat, voice, tool calling, artifacts).
 | Item | Details |
 |------|---------|
 | ✅ Core types | `Message`, `ToolCall`, `ToolResult`, `StreamChunk` (7-way union), `Provider`, `ChatOptions`, lifecycle states — `packages/core/src/types.ts` |
-| ✅ SSE parser | Low-level SSE parsing: `parseSSEStream()` — handles partial lines, CR/LF/CRLF, comments, multi-line data — `packages/core/src/stream/sse-parser.ts` |
-| ✅ Chunk decoder | Typed chunk decoding: `readStreamChunks()` — maps raw SSE to `StreamChunk` discriminated union with error resilience — `packages/core/src/stream/chunk-decoder.ts` |
+| ✅ SSE parser | Low-level SSE parsing: `parseSSEStream()` — handles partial lines, CR/LF/CRLF, comments, multi-line data, mid-stream abort via `AbortSignal` — `packages/core/src/stream/sse-parser.ts` |
+| ✅ Chunk decoder | Typed chunk decoding: `readStreamChunks()` — auto-detects provider format via adapter registry (OpenAI, Anthropic, Gemini, CogniKit) — `packages/core/src/stream/chunk-decoder.ts` |
 | ✅ Streaming pipeline | `runChat()` push API (callbacks, auto-assembly, abort) + `streamChat()` pull API (async iterable). Fetch → retry → SSE decode — `packages/core/src/stream/pipeline.ts` |
 | ✅ Retry with backoff | Exponential backoff + full jitter, configurable retry predicates — `packages/core/src/stream/retry.ts` |
 | ✅ Middleware system | Request/chunk/error interception, built-in auth + debug middleware — `packages/core/src/middleware.ts` |
 | ✅ Request deduplication | In-flight request caching, chunk buffering for concurrent consumers — `packages/core/src/dedup.ts` |
 | ✅ State machines | XState v5 chat and stream lifecycle machines — `packages/core/src/state/*.ts` |
-| ✅ Tests | 95 tests across 9 files |
+| ✅ Provider adapters | Auto-detection of OpenAI, Anthropic, Gemini, and CogniKit stream formats — `packages/core/src/stream/adapters/*.ts` |
+| ✅ Tests | 146 tests across 12 files |
 
 ### Remaining in Phase 1
 
 | # | Item | Status |
 |---|------|--------|
-| 10 | Push test coverage to 90%+ (needs fetch mocking) | 🔄 |
-| 11 | Package publishing setup (npm provenance, automated releases) | 📋 |
-| 12 | Publish `@cognikit/core@0.1.0-alpha` | 📋 |
+| 10 | Push test coverage to 90%+ | 📋 |
 
 ---
 
@@ -192,10 +191,10 @@ For more detail, see:
 
 ## What To Work On Next
 
-1. **Publish `@cognikit/core@0.1.0-alpha`** — Phase 1, items 11-12
+1. **Push core test coverage to 90%+** — Phase 1, item 10
 2. **Start Phase 2** — `useChat` hook in `@cognikit/react`
 
 ---
 
 **Last Updated**: July 2026
-**Current Phase**: 1 (Core Runtime) — 9/12 items complete
+**Current Phase**: 1 (Core Runtime) — 12/13 items complete

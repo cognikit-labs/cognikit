@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDedupCache } from '../dedup.js';
+import { authMiddleware } from '../middleware.js';
 import { runChat, streamChat } from '../stream/pipeline.js';
 import type { StreamChunk } from '../types.js';
 
@@ -257,6 +258,31 @@ describe('runChat', () => {
     expect(body.temperature).toBe(0.7);
     expect(body.max_tokens).toBe(100);
     expect(body.stream).toBe(true);
+  });
+
+  it('preserves Content-Type header when auth middleware is used', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"Hi"}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+      middleware: [authMiddleware('my-token')],
+    });
+
+    await done;
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers['Content-Type']).toBe('application/json');
+    expect(init.headers.Accept).toBe('text/event-stream');
+    expect(init.headers.Authorization).toBe('Bearer my-token');
   });
 
   it('calls onError and rejects done on HTTP error', async () => {

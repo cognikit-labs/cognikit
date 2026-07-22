@@ -120,11 +120,10 @@ export function sleep(ms: number): Promise<void> {
  * Create a RetryableError from a fetch Response.
  */
 export function errorFromResponse(response: Response, body: string): RetryableError {
-  return {
-    message: `HTTP ${response.status}: ${response.statusText} — ${body.slice(0, 200)}`,
-    status: response.status,
-    cause: response,
-  };
+  return Object.assign(
+    new Error(`HTTP ${response.status}: ${response.statusText} — ${body.slice(0, 200)}`),
+    { status: response.status, cause: response },
+  );
 }
 
 /**

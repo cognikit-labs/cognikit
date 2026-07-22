@@ -1,106 +1,19 @@
 /**
  * CogniKit stream chunk decoder.
  *
- * Maps raw SSE events into the typed StreamChunk discriminated union.
- * This is the bridge between the protocol-level SSE parser and the
- * application-level streaming API.
+ * Maps raw SSE events into the typed StreamChunk discriminated union
+ * using the adapter registry. Provider formats (OpenAI, CogniKit) are
+ * auto-detected — no configuration needed.
  *
  * Key responsibilities:
- * 1. Parse JSON from SSE `data` fields
- * 2. Validate that each event maps to a known StreamChunk type
- * 3. Yield error chunks for malformed data (without crashing the stream)
- * 4. Support incremental tool-call-delta accumulation
+ * 1. Delegate SSE events to the adapter registry
+ * 2. Yield error chunks for unrecognized formats (without crashing the stream)
+ * 3. Support AbortSignal for mid-stream cancellation
  */
 
-import type { CompletionUsage, FinishChunk, StreamChunk, ToolCall, ToolResult } from '../types.js';
+import type { StreamChunk } from '../types.js';
+import { decodeChunk } from './adapters/index.js';
 import { parseSSEStream } from './sse-parser.js';
-import type { SSEEvent } from './sse-parser.js';
-
-/**
- * Attempt to parse an SSE event's data field as a StreamChunk.
- *
- * Returns an ErrorChunk if the data is not valid JSON or doesn't
- * match a known chunk type.
- */
-function decodeEvent(event: SSEEvent): StreamChunk {
-  // Parse the JSON payload
-  let payload: Record<string, unknown>;
-  try {
-    payload = JSON.parse(event.data);
-  } catch {
-    return {
-      type: 'error',
-      error: `Invalid JSON in SSE data: ${event.data.slice(0, 100)}`,
-      code: 'PARSE_ERROR',
-    };
-  }
-
-  const { type, ...rest } = payload as { type?: unknown } & Record<string, unknown>;
-
-  // Validate the `type` field
-  if (typeof type !== 'string') {
-    return {
-      type: 'error',
-      error: 'SSE data missing `type` field or `type` is not a string',
-      code: 'INVALID_TYPE',
-    };
-  }
-
-  // Route to the correct chunk type, with proper type assertions
-  switch (type) {
-    case 'text-delta':
-      return {
-        type: 'text-delta',
-        textDelta: String(rest.textDelta ?? ''),
-      };
-
-    case 'tool-call-delta':
-      return {
-        type: 'tool-call-delta',
-        toolCallId: String(rest.toolCallId ?? ''),
-        delta: String(rest.delta ?? ''),
-      };
-
-    case 'tool-call':
-      return {
-        type: 'tool-call',
-        toolCall: rest.toolCall as ToolCall,
-      };
-
-    case 'tool-result':
-      return {
-        type: 'tool-result',
-        toolResult: rest.toolResult as ToolResult,
-      };
-
-    case 'error':
-      return {
-        type: 'error',
-        error: String(rest.error ?? 'Unknown error'),
-        code: rest.code ? String(rest.code) : undefined,
-      };
-
-    case 'finish':
-      return {
-        type: 'finish',
-        finishReason: (rest.finishReason as FinishChunk['finishReason']) ?? 'stop',
-        usage: rest.usage as CompletionUsage | undefined,
-      };
-
-    case 'metadata':
-      return {
-        type: 'metadata',
-        metadata: (rest.metadata ?? rest) as Record<string, unknown>,
-      };
-
-    default:
-      return {
-        type: 'error',
-        error: `Unknown stream chunk type: "${type}"`,
-        code: 'UNKNOWN_TYPE',
-      };
-  }
-}
 
 /**
  * Read and decode a streaming response into typed StreamChunk objects.
@@ -137,7 +50,7 @@ export async function* readStreamChunks(
   signal?: AbortSignal,
 ): AsyncGenerator<StreamChunk> {
   for await (const event of parseSSEStream(stream, signal)) {
-    yield decodeEvent(event);
+    yield decodeChunk(event);
   }
 }
 

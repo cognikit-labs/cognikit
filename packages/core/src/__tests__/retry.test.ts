@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RETRY_CONFIG, calculateBackoff, isRetryableError } from '../stream/retry.js';
+import {
+  DEFAULT_RETRY_CONFIG,
+  calculateBackoff,
+  errorFromResponse,
+  isRetryableError,
+} from '../stream/retry.js';
 import type { RetryableError } from '../stream/retry.js';
 
 // ---------------------------------------------------------------------------
@@ -87,6 +92,32 @@ describe('calculateBackoff', () => {
     const maxExpected = custom.initialDelay * custom.backoffFactor ** 2;
     expect(delay).toBeGreaterThanOrEqual(0);
     expect(delay).toBeLessThanOrEqual(Math.min(maxExpected, custom.maxDelay));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// errorFromResponse
+// ---------------------------------------------------------------------------
+
+describe('errorFromResponse', () => {
+  it('returns an Error instance with status and cause', () => {
+    const response = { status: 429, statusText: 'Too Many Requests' } as Response;
+    const err = errorFromResponse(response, '{"error":{"message":"quota exceeded"}}');
+
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain('HTTP 429');
+    expect(err.message).toContain('quota exceeded');
+    expect(err.status).toBe(429);
+    expect(err.cause).toBe(response);
+  });
+
+  it('truncates body to 200 characters', () => {
+    const response = { status: 500, statusText: 'Internal Error' } as Response;
+    const longBody = 'x'.repeat(300);
+    const err = errorFromResponse(response, longBody);
+
+    expect(err.message.length).toBeLessThan(300);
+    expect(err.status).toBe(500);
   });
 });
 

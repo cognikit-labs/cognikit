@@ -180,6 +180,23 @@ describe('authMiddleware', () => {
       Authorization: 'Bearer existing-token',
     });
   });
+
+  it('preserves existing headers when adding auth', () => {
+    const mw = authMiddleware('my-token');
+    const result = applyRequestMiddleware([mw], {
+      url: 'https://api.example.com',
+      init: {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      },
+      body: {},
+    });
+    expect(result.init.headers).toEqual({
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      Authorization: 'Bearer my-token',
+    });
+  });
 });
 
 describe('debugMiddleware', () => {

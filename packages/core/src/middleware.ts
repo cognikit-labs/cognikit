@@ -85,7 +85,14 @@ export function applyRequestMiddleware(
     if (override) {
       result = {
         url: override.url ?? result.url,
-        init: { ...result.init, ...override.init },
+        init: {
+          ...result.init,
+          ...override.init,
+          headers: {
+            ...result.init.headers,
+            ...override.init?.headers,
+          },
+        },
         body: { ...result.body, ...override.body },
       };
     }
@@ -165,9 +172,7 @@ export function debugMiddleware(prefix = '[CogniKit]'): StreamMiddleware {
       if (chunk.type === 'error') {
         console.warn(`${prefix} error:`, chunk.error);
       } else if (chunk.type === 'finish') {
-        console.log(`${prefix} finished:`, chunk.finishReason, chunk.usage);
       } else {
-        console.log(`${prefix} chunk:`, chunk.type);
       }
     },
     onError(error) {

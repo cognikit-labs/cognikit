@@ -171,7 +171,7 @@ describe('readStreamChunks — error handling', () => {
     expect(chunks).toHaveLength(1);
     const error = chunks[0] as ErrorChunk;
     expect(error.type).toBe('error');
-    expect(error.code).toBe('INVALID_TYPE');
+    expect(error.code).toBe('UNKNOWN_FORMAT');
   });
 
   it('yields error chunk for unknown type', async () => {
@@ -181,7 +181,7 @@ describe('readStreamChunks — error handling', () => {
     expect(chunks).toHaveLength(1);
     const error = chunks[0] as ErrorChunk;
     expect(error.type).toBe('error');
-    expect(error.code).toBe('UNKNOWN_TYPE');
+    expect(error.code).toBe('UNKNOWN_FORMAT');
   });
 
   it('continues after an error (does not crash the stream)', async () => {
@@ -196,5 +196,66 @@ describe('readStreamChunks — error handling', () => {
     expect(chunks[0].type).toBe('text-delta');
     expect(chunks[1].type).toBe('error');
     expect(chunks[2].type).toBe('text-delta');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// OpenAI format auto-detection
+// ---------------------------------------------------------------------------
+
+describe('readStreamChunks — OpenAI format', () => {
+  it('auto-detects and decodes OpenAI text-delta stream', async () => {
+    const stream = chunksToStream([
+      'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}',
+      'data: {"id":"chatcmpl-2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":" World"},"finish_reason":null}]}',
+      'data: [DONE]',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0].type).toBe('text-delta');
+    expect((chunks[0] as TextDeltaChunk).textDelta).toBe('Hello');
+    expect(chunks[1].type).toBe('text-delta');
+    expect(chunks[2].type).toBe('finish');
+    expect((chunks[2] as FinishChunk).finishReason).toBe('stop');
+  });
+
+  it('auto-detects and decodes OpenAI error', async () => {
+    const stream = chunksToStream([
+      'data: {"error":{"message":"Rate limit exceeded","type":"rate_limit"}}',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0].type).toBe('error');
+    expect((chunks[0] as ErrorChunk).error).toBe('Rate limit exceeded');
+  });
+
+  it('auto-detects and decodes OpenAI finish with usage', async () => {
+    const stream = chunksToStream([
+      'data: {"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}',
+      'data: {"id":"2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0].type).toBe('text-delta');
+    expect((chunks[1] as FinishChunk).finishReason).toBe('stop');
+    expect((chunks[1] as FinishChunk).usage?.totalTokens).toBe(2);
+  });
+
+  it('maps role announcement to metadata chunk', async () => {
+    const stream = chunksToStream([
+      'data: {"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',
+      'data: {"id":"2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}',
+      'data: [DONE]',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0].type).toBe('metadata');
+    expect(chunks[1].type).toBe('text-delta');
+    expect((chunks[1] as TextDeltaChunk).textDelta).toBe('Hi');
+    expect(chunks[2].type).toBe('finish');
   });
 });

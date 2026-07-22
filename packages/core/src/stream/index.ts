@@ -1,4 +1,4 @@
-// Stream module — SSE parsing, chunk decoding, retry, and pipeline
+// Stream module — SSE parsing, chunk decoding, retry, pipeline, and adapters
 
 export type { SSEEvent } from './sse-parser.js';
 export { parseSSEStream } from './sse-parser.js';
@@ -8,6 +8,13 @@ export {
   readStreamChunksWithCallback,
   collectStreamChunks,
 } from './chunk-decoder.js';
+
+export type { StreamDecoder } from './adapters/index.js';
+export { decodeChunk } from './adapters/index.js';
+export { decodeOpenAIChunk } from './adapters/openai.js';
+export { decodeAnthropicChunk } from './adapters/anthropic.js';
+export { decodeGeminiChunk } from './adapters/gemini.js';
+export { decodeCogniKitChunk } from './adapters/cognikit.js';
 
 export type { RetryConfig, RetryableError } from './retry.js';
 export {

@@ -1,7 +1,7 @@
 // @cognikit/core - Core types, streaming primitives, and utilities
 // for the CogniKit ecosystem.
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -55,14 +55,20 @@ export type {
   StreamMiddleware,
   RequestContext,
   RequestTransform,
+  StreamDecoder,
 } from './stream/index.js';
 export {
   // SSE parsing
   parseSSEStream,
-  // Chunk decoding
+  // Chunk decoding + adapters
   readStreamChunks,
   readStreamChunksWithCallback,
   collectStreamChunks,
+  decodeChunk,
+  decodeOpenAIChunk,
+  decodeAnthropicChunk,
+  decodeGeminiChunk,
+  decodeCogniKitChunk,
   // Retry
   isRetryableError,
   calculateBackoff,

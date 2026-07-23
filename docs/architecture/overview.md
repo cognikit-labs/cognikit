@@ -20,189 +20,93 @@ This document provides a comprehensive overview of the CogniKit architecture —
 
 ## Monorepo Structure
 
+> Only `@cognikit/core` is implemented today. Every other package below is a scaffold (`export const VERSION = '0.0.0'`) waiting on its `ROADMAP.md` phase — the tree shows the target file layout for each, not current content.
+
 ```
 cognikit/
 │
 ├── apps/                              # Applications (not published)
-│   ├── docs/                          # Documentation site (VitePress)
+│   ├── docs/                          # Documentation site (Vite + React)
 │   │   ├── src/
 │   │   ├── package.json
 │   │   └── tsconfig.json
-│   └── playground/                    # Interactive playground
+│   └── playground/                    # Interactive playground (Vite + React)
 │       ├── src/
 │       ├── package.json
 │       └── tsconfig.json
 │
 ├── packages/                          # Library packages (published to npm)
-│   ├── core/                          # @cognikit/core
+│   ├── core/                          # @cognikit/core — the only implemented package
 │   │   ├── src/
 │   │   │   ├── index.ts              # Public API barrel
-│   │   │   ├── observable.ts         # Observable state primitives
-│   │   │   ├── stream.ts             # Streaming protocol types
-│   │   │   ├── events.ts             # Event system
-│   │   │   ├── types.ts              # Shared type definitions
-│   │   │   └── __internal__/         # Private implementation
-│   │   │       ├── scheduler.ts
-│   │   │       └── symbol-registry.ts
-│   │   ├── tests/
-│   │   │   ├── observable.test.ts
-│   │   │   ├── stream.test.ts
-│   │   │   └── events.test.ts
+│   │   │   ├── types.ts              # Message, StreamChunk, ChatOptions, etc.
+│   │   │   ├── middleware.ts         # Request/chunk/error middleware system
+│   │   │   ├── dedup.ts              # Concurrent-request deduplication
+│   │   │   ├── content.ts            # getTextContent() multi-modal helper
+│   │   │   ├── state/                # XState v5 chat + stream lifecycle machines
+│   │   │   │   ├── chat-machine.ts
+│   │   │   │   └── stream-machine.ts
+│   │   │   └── stream/                # Streaming pipeline
+│   │   │       ├── pipeline.ts       # runChat() / streamChat() orchestration
+│   │   │       ├── sse-parser.ts     # Raw SSE parsing
+│   │   │       ├── chunk-decoder.ts  # SSE event → typed StreamChunk
+│   │   │       ├── retry.ts          # Backoff + retry classification, Retry-After parsing
+│   │   │       ├── adapters/         # OpenAI / Anthropic / Gemini / CogniKit SSE decoders
+│   │   │       └── adapters/responses/  # Non-streaming (stream: false) JSON decoders
+│   │   ├── src/__tests__/            # Co-located unit tests (see ADR 0007)
+│   │   │   ├── fixtures/recorded/    # Captured provider SSE bytes, per scenario
+│   │   │   ├── contract/             # Replays recorded fixtures through the real parser (no network)
+│   │   │   └── fuzz/                 # fast-check: re-fragments recorded bytes at random offsets
+│   │   ├── scripts/record-fixtures.ts  # Live-recording script — never run in CI, manual only
 │   │   ├── package.json
 │   │   ├── tsconfig.json
 │   │   ├── README.md
 │   │   └── CHANGELOG.md
 │   │
-│   ├── runtime/                       # @cognikit/runtime
-│   │   ├── src/
-│   │   │   ├── index.ts
-│   │   │   ├── stream-consumer.ts    # SSE / WebSocket stream parser
-│   │   │   ├── state-sync.ts         # State synchronization logic
-│   │   │   ├── lifecycle.ts          # Hook lifecycle manager
-│   │   │   ├── error-handler.ts      # Error classification and recovery
-│   │   │   └── __internal__/
-│   │   │       ├── connection-pool.ts
-│   │   │       └── reconnection.ts
-│   │   ├── tests/
-│   │   ├── package.json
-│   │   ├── tsconfig.json
-│   │   ├── README.md
-│   │   └── CHANGELOG.md
-│   │
-│   ├── chat/                          # @cognikit/chat
-│   │   ├── src/
-│   │   │   ├── index.ts
-│   │   │   ├── chat-manager.ts       # Chat state machine
-│   │   │   ├── message-queue.ts      # Message ordering / deduplication
-│   │   │   ├── context-builder.ts    # Context window management
-│   │   │   ├── types.ts
-│   │   │   └── __internal__/
-│   │   ├── tests/
-│   │   ├── package.json
-│   │   ├── tsconfig.json
-│   │   ├── README.md
-│   │   └── CHANGELOG.md
-│   │
-│   ├── completion/                    # @cognikit/completion
-│   │   ├── src/
-│   │   │   ├── index.ts
-│   │   │   ├── completion-manager.ts
-│   │   │   ├── text-processor.ts
-│   │   │   ├── types.ts
-│   │   │   └── __internal__/
-│   │   ├── tests/
-│   │   ├── package.json
-│   │   ├── tsconfig.json
-│   │   ├── README.md
-│   │   └── CHANGELOG.md
-│   │
-│   ├── thread/                        # @cognikit/thread
-│   │   ├── src/
-│   │   │   ├── index.ts
-│   │   │   ├── thread-manager.ts     # Conversation thread state
-│   │   │   ├── fork-branch.ts        # Thread forking / branching
-│   │   │   ├── persistence.ts        # Thread persistence interface
-│   │   │   ├── types.ts
-│   │   │   └── __internal__/
-│   │   ├── tests/
-│   │   ├── package.json
-│   │   ├── tsconfig.json
-│   │   ├── README.md
-│   │   └── CHANGELOG.md
-│   │
-│   ├── react/                         # @cognikit/react
-│   │   ├── src/
-│   │   │   ├── index.ts
-│   │   │   ├── hooks/
-│   │   │   │   ├── use-chat.ts       # Wraps @cognikit/chat
-│   │   │   │   ├── use-completion.ts # Wraps @cognikit/completion
-│   │   │   │   ├── use-thread.ts     # Wraps @cognikit/thread
-│   │   │   │   └── use-stream.ts     # Low-level stream hook
-│   │   │   ├── components/
-│   │   │   │   ├── chat.tsx          # <Chat.Root>, <Chat.MessageList>, etc.
-│   │   │   │   ├── completion.tsx    # <Completion.Root>, etc.
-│   │   │   │   ├── thread.tsx        # <Thread.Root>, etc.
-│   │   │   │   └── primitives/
-│   │   │   │       ├── slot.tsx      # asChild / Slot pattern
-│   │   │   │       └── provider.tsx  # Context provider utility
-│   │   │   ├── types.ts
-│   │   │   └── __internal__/
-│   │   ├── tests/
-│   │   │   ├── hooks/
-│   │   │   └── components/
-│   │   ├── package.json
-│   │   ├── tsconfig.json
-│   │   ├── README.md
-│   │   └── CHANGELOG.md
-│   │
-│   ├── devtools/                      # @cognikit/devtools
-│   │   ├── src/
-│   │   │   ├── index.ts
-│   │   │   ├── inspector.ts          # State inspector
-│   │   │   ├── logger.ts             # Structured logging
-│   │   │   ├── timeline.ts           # Event timeline visualization data
-│   │   │   └── __internal__/
-│   │   ├── tests/
-│   │   ├── package.json
-│   │   ├── tsconfig.json
-│   │   ├── README.md
-│   │   └── CHANGELOG.md
-│   │
-│   └── observability/                 # @cognikit/observability
-│       ├── src/
-│       │   ├── index.ts
-│       │   ├── tracing.ts            # OpenTelemetry integration
-│       │   ├── metrics.ts            # Usage metrics collection
-│       │   ├── spans.ts              # Span lifecycle management
-│       │   └── __internal__/
-│       ├── tests/
-│       ├── package.json
-│       ├── tsconfig.json
-│       ├── README.md
-│       └── CHANGELOG.md
+│   ├── react/                         # @cognikit/react — hooks/bindings (scaffold)
+│   ├── tools/                         # @cognikit/tools — tool/function calling (scaffold)
+│   ├── agents/                        # @cognikit/agents — agent orchestration (scaffold)
+│   ├── streaming/                     # @cognikit/streaming — standalone stream utils (scaffold)
+│   ├── chat/                          # @cognikit/chat — chat UI (scaffold)
+│   ├── voice/                         # @cognikit/voice — voice I/O (scaffold)
+│   ├── artifacts/                     # @cognikit/artifacts — generative artifacts (scaffold)
+│   ├── markdown/                      # @cognikit/markdown — markdown rendering (scaffold)
+│   ├── citations/                     # @cognikit/citations — citation tracking (scaffold)
+│   ├── devtools/                      # @cognikit/devtools — inspector/debugger (scaffold)
+│   ├── analytics/                     # @cognikit/analytics — usage telemetry (scaffold)
+│   ├── observability/                 # @cognikit/observability — OpenTelemetry (scaffold)
+│   ├── utils/                         # @cognikit/utils — general utilities (scaffold)
+│   ├── shared/                        # @cognikit/shared — internal-only, private (scaffold)
+│   ├── eslint-config/                 # @cognikit/eslint-config — shared flat ESLint config
+│   └── tsconfig/                      # @cognikit/tsconfig — shared tsconfig presets (base + react)
 │
-├── examples/                          # Standalone example applications
-│   ├── nextjs-chat/                   # Next.js App Router + CogniKit
-│   ├── vite-react-streaming/          # Vite + React streaming demo
-│   └── nodejs-cli/                    # CLI tool using core packages
+├── examples/                          # Standalone example applications (currently README-only stubs)
+│   ├── nextjs-chat/
+│   ├── streaming-demo/
+│   ├── tool-calling/
+│   └── voice-agent/
 │
 ├── docs/                              # Documentation
 │   ├── adr/                           # Architecture Decision Records
 │   ├── architecture/                  # Architecture documentation
-│   ├── contributing/                  # Contribution guides
-│   └── guides/                        # Usage guides
-│
-├── tooling/                           # Shared tooling configuration
-│   ├── eslint/
-│   │   └── base.config.mjs
-│   ├── prettier/
-│   │   └── index.mjs
-│   ├── typescript/
-│   │   ├── base.json
-│   │   ├── react.json                # Extends base with jsx settings
-│   │   └── node.json                 # Extends base with Node.js types
-│   └── vitest/
-│       └── base.config.ts
+│   └── contributing/                  # Contribution guides
 │
 ├── .changeset/                        # Changesets configuration
 │   └── config.json
 │
 ├── .github/                           # GitHub-specific configuration
-│   ├── workflows/
-│   │   ├── ci.yml                     # Main CI pipeline
-│   │   ├── release.yml                # Release + publish workflow
-│   │   └── examples.yml               # Build and test examples
-│   └── CODEOWNERS
+│   └── workflows/
+│       ├── ci.yml                     # Main CI pipeline (lint, typecheck, test, build, changeset-check, size)
+│       └── preview-docs.yml           # Docs site preview build
 │
 ├── turbo.json                         # Turborepo pipeline definition
 ├── pnpm-workspace.yaml                # pnpm workspace definition
 ├── package.json                       # Root package.json (scripts, devDeps)
 ├── tsconfig.base.json                 # Shared TypeScript root config
-├── eslint.config.mjs                  # Root ESLint flat config
-├── vitest.workspace.ts                # Vitest workspace definition
+├── eslint.config.mjs                  # Root ESLint flat config (imports @cognikit/eslint-config)
+├── biome.json                         # Biome — primary linter/formatter
 ├── .gitignore
 ├── .npmrc
-├── .nvmrc
 ├── LICENSE
 └── README.md
 ```
@@ -211,81 +115,49 @@ cognikit/
 
 ## Package Dependency Graph
 
-The dependency graph is designed as a layered architecture. Packages at lower layers have no knowledge of packages at higher layers. This enforces clean separation and prevents circular dependencies.
+The real dependency graph is flatter than a strict N-layer model: `@cognikit/core` is the only foundation package, and feature/framework packages depend on it directly (see [ADR 0003](./adr/0003-package-boundaries.md) for the full rationale and history — an earlier draft of this ADR proposed an intermediate `runtime` layer that was never built).
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│                                                          │
-│  LAYER 0: FOUNDATION                                     │
-│                                                          │
-│  ┌──────────────────────────────────────────────────┐    │
-│  │                  @cognikit/core                      │    │
-│  │  • Observable state primitives                    │    │
-│  │  • Streaming protocol types                        │    │
-│  │  • Event system                                    │    │
-│  │  • Zero external dependencies                      │    │
-│  └──────────────┬───────────────────────────────────┘    │
-│                 │                                         │
-├─────────────────┼─────────────────────────────────────────┤
-│                 │                                         │
-│  LAYER 1: RUNTIME                                        │
-│                 │                                         │
-│  ┌──────────────▼───────────────┐  ┌──────────────────┐   │
-│  │      @cognikit/runtime          │  │@cognikit/          │   │
-│  │  • Stream consumption         │  │  devtools        │   │
-│  │  • State synchronization      │  │  (optional)      │   │
-│  │  • Lifecycle management       │  └──────────────────┘   │
-│  │  • Error handling             │  ┌──────────────────┐   │
-│  └──────────────┬───────────────┘  │@cognikit/           │   │
-│                 │                  │  observability    │   │
-├─────────────────┼──────────────────│  (optional)       │   │
-│                 │                  └──────────────────┘   │
-│  LAYER 2: FEATURES                                       │
-│                 │                                         │
-│     ┌───────────┼───────────┐                            │
-│     │           │           │                            │
-│  ┌──▼───┐  ┌───▼────┐  ┌──▼─────┐                       │
-│  │ chat │  │compl.  │  │ thread │                       │
-│  └──┬───┘  └───┬────┘  └──┬─────┘                       │
-│     │          │           │                             │
-├─────┼──────────┼───────────┼─────────────────────────────┤
-│     │          │           │                             │
-│  LAYER 3: FRAMEWORK BINDINGS                             │
-│     │          │           │                             │
-│     └──────────┼───────────┘                             │
-│                │                                         │
-│     ┌──────────▼───────────┐                             │
-│     │    @cognikit/react      │                             │
-│     │  • useChat()          │                             │
-│     │  • useCompletion()    │                             │
-│     │  • useThread()        │                             │
-│     │  • <Chat.Root> etc.   │                             │
-│     └───────────────────────┘                             │
-│                                                          │
-│  (Future: @cognikit/vue, @cognikit/svelte, @cognikit/solid)   │
-│                                                          │
-└──────────────────────────────────────────────────────────┘
+                              @cognikit/core
+                 (protocol types, streaming, state machines)
+        ┌──────────┬───────────┬────────────┬──────────────┐
+        │          │           │            │              │
+        ▼          ▼           ▼            ▼              ▼
+   @cognikit/  @cognikit/  @cognikit/  @cognikit/     (leaves, no
+     react       tools     analytics  observability   internal deps:
+        │          │                                  streaming, utils,
+        │          ▼                                  shared)
+        │     @cognikit/agents ◄───── @cognikit/streaming
+        │
+  ┌─────┼────────┬──────────┬─────────────┐
+  ▼     ▼        ▼          ▼             ▼
+ chat  voice  devtools   markdown     citations
+                              │
+                              ▼
+                         @cognikit/artifacts
 ```
 
-### Layer Descriptions
+### Package Roles
 
-| Layer | Packages | Responsibility | Key Constraint |
+| Group | Packages | Responsibility | Key Constraint |
 |---|---|---|---|
-| **0: Foundation** | `@cognikit/core` | Define the observable primitives, type system, event bus, and streaming protocol contracts that every other package builds on. | Zero external dependencies. Zero framework knowledge. Must work in Node.js, browser, and edge runtimes. |
-| **1: Runtime** | `@cognikit/runtime`, `@cognikit/devtools`, `@cognikit/observability` | Consume streams, manage reactive state, provide debugging and monitoring infrastructure. | No framework dependencies. Depends only on `@cognikit/core`. |
-| **2: Features** | `@cognikit/chat`, `@cognikit/completion`, `@cognikit/thread` | Implement specific AI interaction patterns as framework-agnostic state machines. | No framework dependencies. Depends on `@cognikit/runtime`. Each feature package is self-contained. |
-| **3: Framework Bindings** | `@cognikit/react` (future: `vue`, `svelte`, `solid`) | Adapt framework-agnostic features to framework-specific idioms (React hooks, Vue composables, Svelte stores). | Must not contain AI logic. Only adapts and renders. |
+| **Foundation** | `@cognikit/core` | Protocol types, streaming pipeline, state machines that every other package builds on. | Zero framework knowledge, one external dependency (`xstate`). Must work in Node.js, browser, and edge runtimes. |
+| **Non-UI features** | `@cognikit/tools`, `@cognikit/agents`, `@cognikit/streaming`, `@cognikit/analytics`, `@cognikit/observability`, `@cognikit/utils` | Framework-agnostic capabilities depending only on `core` (and, for `agents`, also `tools`/`streaming`). | No framework dependencies. |
+| **Framework binding** | `@cognikit/react` | Adapts `core` to React hooks. | Peer-depends on `react`; must not contain provider-specific protocol logic. |
+| **UI features** | `@cognikit/chat`, `@cognikit/voice`, `@cognikit/devtools`, `@cognikit/markdown`, `@cognikit/citations`, `@cognikit/artifacts` | Build on `react` (and `core` where needed) for a specific UI surface. | Peer-depends on `react`; depends on `react`/`core`, never the other way around. |
 
 ### Dependency Rules
 
-1. **Downward only.** A package can only depend on packages in lower layers. `@cognikit/react` can depend on `@cognikit/chat`, but `@cognikit/chat` cannot depend on `@cognikit/react`.
-2. **No skipping.** A feature package (`chat`) depends on `runtime`, not directly on `core`. This keeps the dependency chain linear and predictable.
-3. **Peer dependencies.** Framework packages (`react`) declare `react` as a peer dependency, not a direct dependency. The consumer provides the React version.
-4. **No circular dependencies.** Enforced by pnpm's strict resolution and validated in CI via `pnpm ls --depth=10 | grep -E "│ ├─┬|│ ├──"` with circular dependency detection tools.
+1. **Downward only.** UI feature packages can depend on `@cognikit/react` and `@cognikit/core`; `@cognikit/react` and `@cognikit/core` never depend back on a feature package.
+2. **Direct dependency on `core` is fine.** There is no mandatory intermediate layer — a package depends on `core` directly if it needs core's types/streaming, and additionally on `react` if it renders UI.
+3. **Peer dependencies.** Framework packages (`react`, and everything depending on it) declare `react` as a peer dependency, not a direct dependency. The consumer provides the React version.
+4. **No circular dependencies.** Enforced by pnpm's strict resolution — a package cannot import from a workspace package it hasn't declared as a dependency.
 
 ---
 
 ## Build Pipeline
+
+> **Current status:** `@cognikit/core` — the only implemented package — builds via plain `tsc -b` (project references, declaration output) and ships ESM only; there's no bundler and no CJS output today. The tsup-based, dual-ESM/CJS pipeline described below is the target for feature/framework packages (`@cognikit/react`, `@cognikit/chat`, etc.) once they're implemented — none of them have a real build yet.
 
 ### Overview
 
@@ -406,69 +278,35 @@ Turborepo caches build outputs. If the source files, dependencies, and environme
 
 ## Testing Strategy
 
+> **Current status:** only `@cognikit/core` has real tests today (250 tests across 20 files). The levels below marked "not yet built" describe the intended shape for feature/framework packages once they exist — don't assume MSW, Playwright, or `expect-type` are wired into this repo; they aren't dependencies anywhere in it yet.
+
 ### Test Levels
 
-| Level | Tool | Scope | Location |
-|---|---|---|---|
-| **Unit** | Vitest | Individual functions, hooks, utilities | `packages/*/tests/` (co-located mirror) |
-| **Integration** | Vitest + MSW | Cross-package interactions, API mocking | `packages/*/tests/` |
-| **Component** | Vitest + React Testing Library | Headless component rendering, hook integration | `packages/react/tests/components/` |
-| **Type-Level** | Vitest + `expect-type` | TypeScript type correctness (no runtime needed) | `packages/*/tests/*.test-d.ts` |
-| **End-to-End** | Playwright | Full browser scenarios, streaming, real APIs | `e2e/` (separate directory, or within examples) |
+| Level | Tool | Scope | Location | Status |
+|---|---|---|---|---|
+| **Unit** | Vitest | Individual functions/adapters/state machines | `packages/*/src/__tests__/*.test.ts` (co-located, see [ADR 0007](./adr/0007-folder-structure.md)) | ✅ built (`core`) |
+| **Contract** | Vitest, no network | Replays real captured provider SSE bytes through the real parser/decoder and snapshot-asserts the result — catches provider wire-format drift that hand-written fixtures can't | `packages/core/src/__tests__/contract/*.test.ts` + `fixtures/recorded/` | ✅ built (`core`) |
+| **Fuzz** | Vitest + `fast-check` | Re-fragments the same recorded fixture bytes at randomized/pathological byte offsets (mid-UTF-8-char splits, one-byte-at-a-time) and asserts identical decoded output regardless of how the network happened to chunk it | `packages/core/src/__tests__/fuzz/*.fuzz.test.ts` | ✅ built (`core`) |
+| **Component** | Vitest + React Testing Library | Headless component rendering, hook integration | `packages/react/src/__tests__/` | 📋 not yet built |
+| **Type-Level** | `expect-type` (or similar) | TypeScript type correctness (no runtime needed) | TBD | 📋 not yet built |
+| **End-to-End** | Playwright | Full browser scenarios, streaming, real APIs | TBD | 📋 not yet built |
 
 ### Unit Tests
 
-Unit tests are the foundation. Every exported function, class, and hook must have unit tests covering:
+Unit tests are the foundation. Every exported function, class, and adapter has unit tests covering:
 
 - **Happy path.** The expected usage produces the expected result.
 - **Edge cases.** Empty input, null/undefined, boundary values, large input.
-- **Error states.** Network failures, malformed data, timeout.
-- **Cleanup.** Resources are released, subscriptions are unsubscribed, timers are cleared.
+- **Error states.** Network failures, malformed data, timeout, unrecognized wire formats.
+- **Cleanup.** Aborted streams stop cleanly; no dangling timers/listeners.
 
-Unit tests are fast (< 10ms per test), deterministic, and run on every `git push` via CI.
+Unit tests are fast (single-digit ms per test), deterministic, and run on every `git push` via CI (`pnpm test`).
 
-### Integration Tests
+### Contract Tests: why not just unit-test against hand-written fixtures?
 
-Integration tests verify that packages work together correctly. For example, a test in `packages/react/tests/` might:
+Hand-written JSON/SSE fixtures are exactly right for testing parsing logic deterministically and cheaply — and `core`'s adapter unit tests (`src/__tests__/adapters/*.test.ts`) keep using them for that. The failure mode is relying on them as the *only* check against a real external wire format: the same person who writes the adapter also writes the fixture, so the test can confirm "the code matches what I believe the format is" while silently diverging from what OpenAI/Anthropic/Gemini actually send.
 
-1. Create a mock SSE stream using MSW (Mock Service Worker).
-2. Call `useChat()` (React hook) from `@cognikit/react`.
-3. Assert that the underlying `ChatManager` (from `@cognikit/chat`) receives the parsed messages.
-4. Assert that the UI re-renders with the new messages.
-
-Integration tests use MSW to intercept HTTP requests at the network level, providing realistic stream simulation without requiring a live server.
-
-### Type-Level Tests
-
-TypeScript types are first-class citizens. We use `expect-type` to assert that types are correct at compile time:
-
-```typescript
-// packages/chat/tests/types.test-d.ts
-import { expectTypeOf } from 'expect-type';
-import type { UseChatReturn, ChatMessage } from '../src/types';
-
-// Assert return type structure
-expectTypeOf<UseChatReturn>().toHaveProperty('messages');
-expectTypeOf<UseChatReturn>().toHaveProperty('input');
-expectTypeOf<UseChatReturn>().toHaveProperty('handleSubmit');
-
-// Assert generics propagate correctly
-type Message = ChatMessage<{ metadata: { source: string } }>;
-expectTypeOf<Message['metadata']>().toEqualTypeOf<{ source: string }>();
-```
-
-Type-level tests catch regressions in type inference, generics, and conditional types — things that runtime tests cannot verify.
-
-### End-to-End Tests (Playwright)
-
-E2E tests run in real browsers and verify complete user flows:
-
-- Opening a chat application, typing a message, and receiving a streamed response.
-- Tool call invocation and rendering.
-- Error recovery (network disconnection and reconnection).
-- Accessibility (screen reader navigation, keyboard interaction).
-
-E2E tests are run on a schedule (nightly) and on demand for release candidates. They are not run on every PR because they are slower and more resource-intensive.
+The contract tests close that gap for `@cognikit/core` specifically: `scripts/record-fixtures.ts` is a manual, never-in-CI script that makes real (billed) API calls against each provider's native streaming endpoint and captures the raw response bytes to `src/__tests__/fixtures/recorded/**/*.raw.sse`. The committed `contract/*.test.ts` tests replay those bytes with no network access — a real provider format change surfaces as a snapshot diff a maintainer has to consciously accept, rather than silent breakage. This is necessary, not sufficient: there's no way to detect provider drift automatically without live calls in CI (deliberately out of scope — costs money, needs secrets), so someone still has to periodically re-run the recording script and review the diff.
 
 ### Test Configuration
 
@@ -478,225 +316,79 @@ Tests are configured via `vitest.workspace.ts` at the root:
 // vitest.workspace.ts
 import { defineWorkspace } from 'vitest/config';
 
-export default defineWorkspace([
-  'packages/*',
-  'apps/*',
-]);
+export default defineWorkspace(['packages/*']);
 ```
 
-Each package can override the Vitest configuration in its own `vitest.config.ts`. The root provides sensible defaults via `tooling/vitest/base.config.ts`:
-
-```typescript
-// tooling/vitest/base.config.ts
-import { defineConfig } from 'vitest/config';
-
-export default defineConfig({
-  test: {
-    globals: true,
-    environment: 'node',
-    include: ['tests/**/*.test.ts', 'tests/**/*.test-d.ts'],
-    coverage: {
-      provider: 'v8',
-      reporter: ['text', 'json', 'html'],
-      include: ['src/**/*.ts'],
-      exclude: ['src/**/index.ts', 'src/**/__internal__/**'],
-      thresholds: {
-        lines: 90,
-        functions: 90,
-        branches: 85,
-        statements: 90,
-      },
-    },
-  },
-});
-```
+Each package configures Vitest independently in its own `vitest.config.ts` — there is no shared base config today; `@cognikit/core`'s is intentionally minimal (`{ test: { globals: true } }`). Coverage thresholds are not currently enforced by any package's Vitest config; see Phase 1 item 10 in [AGENTS.md](../../AGENTS.md) for the open follow-up to measure and gate on coverage.
 
 ---
 
 ## How Packages Interact
 
-### Layer 0 → Layer 1: Core to Runtime
+> `@cognikit/react` and everything above it are not implemented yet. The example below shows the real, current `@cognikit/core` API; the `useChat` sketch after it shows the intended (not yet built) integration point.
 
-The `@cognikit/core` package defines interfaces and abstract classes. The `@cognikit/runtime` package implements them.
+### Consuming `@cognikit/core` directly today
+
+`@cognikit/core` exposes a push-based, Promise-returning entry point (`runChat`) built on a lower-level async-generator pipeline (`streamChat`), typed `StreamChunk`s, and a middleware system for cross-cutting concerns like auth:
 
 ```typescript
-// packages/core/src/stream.ts
-export interface StreamChunk<T = unknown> {
-  id: string;
-  data: T;
-  timestamp: number;
-  done: boolean;
-}
+import { runChat, authMiddleware, type StreamChunk } from '@cognikit/core';
 
-export interface StreamReader<T = unknown> {
-  read(): AsyncIterableIterator<StreamChunk<T>>;
-  cancel(): void;
-}
-
-// packages/runtime/src/stream-consumer.ts
-import { StreamReader, StreamChunk } from '@cognikit/core';
-
-export class SSEReader implements StreamReader {
-  constructor(private url: string, private options?: RequestInit) {}
-
-  async *read(): AsyncIterableIterator<StreamChunk> {
-    const response = await fetch(this.url, this.options);
-    const reader = response.body!.getReader();
-    const decoder = new TextDecoder();
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const text = decoder.decode(value, { stream: true });
-      yield { id: crypto.randomUUID(), data: text, timestamp: Date.now(), done: false };
+const { abort, done } = runChat({
+  api: '/api/chat',
+  messages: [{ id: '1', role: 'user', content: 'Hello!' }],
+  middleware: [authMiddleware(myToken)],
+  onChunk(chunk: StreamChunk) {
+    if (chunk.type === 'text-delta') {
+      process.stdout.write(chunk.textDelta);
     }
-    yield { id: crypto.randomUUID(), data: null, timestamp: Date.now(), done: true };
-  }
+  },
+  onFinish(response) {
+    console.log('\nDone:', response.finishReason, response.usage);
+  },
+  onError(error) {
+    console.error('Chat failed:', error.message);
+  },
+});
 
-  cancel(): void { /* abort fetch */ }
-}
+// Later, e.g. on user cancel:
+abort();
+await done.catch(() => {});
 ```
 
-### Layer 1 → Layer 2: Runtime to Feature Packages
+Under the hood, `runChat` → `streamChat` → fetch (with retry/backoff) → `readStreamChunks` (SSE parsing + provider-format auto-detection via the adapter registry) → chunk middleware → your callbacks. See `packages/core/src/stream/pipeline.ts` for the full orchestration.
 
-Feature packages consume the runtime's stream reader and state synchronization to build domain-specific abstractions.
+The adapter registry auto-detects 4 response formats, tried in order — OpenAI, Anthropic, Gemini, and a CogniKit-native format purpose-built for custom backends (`packages/core/src/stream/adapters/cognikit.ts`) — regardless of format, `@cognikit/core` always sends one fixed request body shape to `api`. See the core README's [Connecting Your Own Backend](../../packages/core/README.md#connecting-your-own-backend) for the full request/response contract.
+
+### Planned: `@cognikit/react`'s `useChat` on top of the chat state machine
+
+`@cognikit/core` ships `chatMachine` (XState v5, `packages/core/src/state/chat-machine.ts`) specifically so a framework binding can expose full lifecycle state (loading/error/retry) instead of re-deriving it. The intended shape (not yet implemented):
 
 ```typescript
-// packages/chat/src/chat-manager.ts
-import { SSEReader } from '@cognikit/runtime';
-import { observable, type Observable } from '@cognikit/core';
+// packages/react/src/hooks/use-chat.ts (planned)
+import { useActor } from '@xstate/react';
+import { chatMachine, streamChat, type Message } from '@cognikit/core';
 
-export class ChatManager {
-  private messages = observable<ChatMessage[]>([]);
+export function useChat({ api }: { api: string }) {
+  const [state, send] = useActor(chatMachine);
 
-  constructor(private api: string) {}
-
-  async sendMessage(content: string): Promise<void> {
-    this.messages.set([...this.messages.get(), { role: 'user', content }]);
-
-    const reader = new SSEReader(this.api, {
-      method: 'POST',
-      body: JSON.stringify({ messages: this.messages.get() }),
-    });
-
-    for await (const chunk of reader.read()) {
-      if (!chunk.done) {
-        const last = this.messages.get().at(-1)!;
-        last.content += chunk.data;
-        this.messages.set([...this.messages.get()]);
+  const sendMessage = async (messages: Message[]) => {
+    send({ type: 'SEND', messages });
+    try {
+      for await (const chunk of streamChat({ api, messages })) {
+        send({ type: 'CHUNK', chunk });
       }
+      send({ type: 'DONE' });
+    } catch (err) {
+      send({ type: 'ERROR', error: (err as Error).message });
     }
-  }
+  };
 
-  getMessages(): Observable<ChatMessage[]> {
-    return this.messages;
-  }
+  return { streamBuffer: state.context.streamBuffer, error: state.context.error, sendMessage };
 }
 ```
 
-### Layer 2 → Layer 3: Feature Packages to React
-
-The React package wraps the framework-agnostic `ChatManager` in a React hook using `useSyncExternalStore`:
-
-```typescript
-// packages/react/src/hooks/use-chat.ts
-import { useSyncExternalStore, useCallback, useRef } from 'react';
-import { ChatManager, type ChatMessage } from '@cognikit/chat';
-
-interface UseChatOptions {
-  api: string;
-  initialMessages?: ChatMessage[];
-}
-
-export function useChat({ api, initialMessages = [] }: UseChatOptions) {
-  const managerRef = useRef<ChatManager>();
-
-  if (!managerRef.current) {
-    managerRef.current = new ChatManager(api);
-    if (initialMessages.length > 0) {
-      // Initialize with provided messages
-    }
-  }
-
-  const manager = managerRef.current!;
-
-  const messages = useSyncExternalStore(
-    useCallback((cb) => manager.getMessages().subscribe(cb), [manager]),
-    () => manager.getMessages().get(),
-  );
-
-  const send = useCallback(
-    (content: string) => manager.sendMessage(content),
-    [manager],
-  );
-
-  return { messages, send };
-}
-```
-
-This pattern demonstrates the core architectural principle: **the AI logic lives in the framework-agnostic packages**. The React package is a thin adaptation layer — it subscribes to observable state and provides it to React components via hooks.
-
-### Headless Components (Optional Convenience)
-
-Headless components are built on top of hooks, providing semantic DOM structure without styles:
-
-```typescript
-// packages/react/src/components/chat.tsx
-import { createContext, useContext, type ReactNode } from 'react';
-import { useChat, type UseChatReturn } from '../hooks/use-chat';
-
-const ChatContext = createContext<UseChatReturn | null>(null);
-
-function Root({ api, children }: { api: string; children: ReactNode }) {
-  const chat = useChat({ api });
-  return <ChatContext.Provider value={chat}>{children}</ChatContext.Provider>;
-}
-
-function MessageList({ children }: { children: (msg: ChatMessage) => ReactNode }) {
-  const { messages } = useContext(ChatContext)!;
-  return (
-    <div role="log" aria-label="Chat messages" aria-live="polite">
-      {messages.map((msg) => (
-        <div key={msg.id}>{children(msg)}</div>
-      ))}
-    </div>
-  );
-}
-
-function Input() {
-  const { send } = useContext(ChatContext)!;
-  return (
-    <input
-      type="text"
-      aria-label="Type a message"
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') { send(e.currentTarget.value); e.currentTarget.value = ''; }
-      }}
-    />
-  );
-}
-
-export const Chat = { Root, MessageList, Input };
-```
-
-### Devtools and Observability Integration
-
-Devtools and observability packages inject themselves into the core event system without modifying existing packages:
-
-```typescript
-// packages/devtools/src/inspector.ts
-import { eventBus } from '@cognikit/core';
-
-eventBus.on('chat:message:sent', (payload) => {
-  console.log('[DevTools] Message sent:', payload);
-});
-
-eventBus.on('stream:chunk:received', (payload) => {
-  console.log('[DevTools] Chunk received:', payload);
-});
-```
-
-The `eventBus` is a global singleton defined in `@cognikit/core`. Any package can emit or listen to events, enabling a plugin-like architecture without tight coupling.
+This is the pattern referenced in [AGENTS.md](../../AGENTS.md)'s "State Management" note: build `useChat` on `chatMachine`, not by wrapping `runChat()`.
 
 ---
 
@@ -785,20 +477,21 @@ We design for optimal tree shaking at multiple levels:
 
 ### Size Budgets
 
-We enforce bundle size budgets via [`@size-limit/preset-small-lib`](https://github.com/ai/size-limit):
+We enforce bundle size budgets via [`size-limit`](https://github.com/ai/size-limit):
 
-| Package | ESM Size Limit | CJS Size Limit |
+| Package | ESM Size Limit (brotli, with dependencies) | Status |
 |---|---|---|
-| `@cognikit/core` | < 5 KB | < 6 KB |
-| `@cognikit/runtime` | < 10 KB | < 12 KB |
-| `@cognikit/chat` | < 8 KB | < 10 KB |
-| `@cognikit/completion` | < 6 KB | < 8 KB |
-| `@cognikit/thread` | < 8 KB | < 10 KB |
-| `@cognikit/react` | < 15 KB | < 18 KB |
-| `@cognikit/devtools` | < 20 KB | < 24 KB |
-| `@cognikit/observability` | < 12 KB | < 14 KB |
+| `@cognikit/core` | < 18 KB | **Measured and enforced in CI** (actual: ~14.9 KB, driven mostly by the `xstate` dependency) |
+| `@cognikit/react` | < 15 KB | Not yet measured — package is a scaffold |
+| `@cognikit/chat` | < 10 KB | Not yet measured — package is a scaffold |
+| `@cognikit/tools` | < 8 KB | Not yet measured — package is a scaffold |
+| `@cognikit/agents` | < 12 KB | Not yet measured — package is a scaffold |
+| `@cognikit/devtools` | < 20 KB | Not yet measured — package is a scaffold |
+| `@cognikit/observability` | < 12 KB | Not yet measured — package is a scaffold |
 
-These budgets are enforced in CI. A PR that exceeds the budget cannot be merged without explicit approval and justification.
+These budgets are enforced in CI via the `size` job in `.github/workflows/ci.yml`, using `size-limit`. A PR that exceeds a budget cannot be merged without explicit approval and justification (either raising the budget or trimming the dependency that caused the regression).
+
+> **Current status:** only `@cognikit/core`'s ESM budget is actually checked today — it's the only implemented package, and it currently ships ESM only (see Module Resolution Strategy above), so there's no CJS output to measure. The other packages' budgets above are placeholders; measure and tighten them once each package is implemented and produces a real build — add a `size-limit` entry to that package's `package.json` and a corresponding step in the `size` CI job as part of implementing it.
 
 ### External Dependencies
 
@@ -900,4 +593,4 @@ For performance-critical path (stream parsing, token counting), a future `@cogni
 
 ---
 
-*Last updated: 2025-07-19*
+*Last updated: 2026-07-23*

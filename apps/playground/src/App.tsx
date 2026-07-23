@@ -7,12 +7,12 @@ interface PackageInfo {
 }
 
 const PACKAGE_LIST: Omit<PackageInfo, 'version'>[] = [
-  { name: '@cognikit/core', description: 'Core primitives for AI applications' },
-  { name: '@cognikit/react', description: 'React hooks and components' },
-  { name: '@cognikit/utils', description: 'Shared utility functions' },
-  { name: '@cognikit/adapters', description: 'Provider adapters' },
-  { name: '@cognikit/types', description: 'Shared TypeScript types' },
-  { name: '@cognikit/tsconfig', description: 'Shared TS config presets' },
+  { name: '@cognikit/core', description: 'Protocol types, streaming pipeline, state machines' },
+  { name: '@cognikit/react', description: 'React hooks and bindings (roadmap)' },
+  { name: '@cognikit/chat', description: 'Chat UI components and hooks (roadmap)' },
+  { name: '@cognikit/tools', description: 'Tool/function-calling primitives (roadmap)' },
+  { name: '@cognikit/agents', description: 'Agent orchestration (roadmap)' },
+  { name: '@cognikit/voice', description: 'Voice input and output components (roadmap)' },
 ];
 
 async function resolvePackageVersion(pkg: Omit<PackageInfo, 'version'>): Promise<PackageInfo> {
@@ -32,7 +32,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    Promise.all(PACKAGE_LIST.map(resolvePackageVersion)).then(setPackages);
+    void Promise.all(PACKAGE_LIST.map(resolvePackageVersion)).then(setPackages);
   }, []);
 
   const handleSend = () => {

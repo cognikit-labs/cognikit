@@ -27,7 +27,7 @@ Before you begin, make sure you have the following installed:
 
 | Tool | Minimum Version | Check Command | Purpose |
 |---|---|---|---|
-| **Node.js** | 18.0.0 or later | `node --version` | JavaScript runtime |
+| **Node.js** | 20.0.0 or later | `node --version` | JavaScript runtime |
 | **pnpm** | 9.0.0 or later | `pnpm --version` | Package manager (see note below) |
 | **Git** | 2.30 or later | `git --version` | Version control |
 | **A GitHub account** | — | — | To fork, open PRs, and participate in code review |
@@ -44,8 +44,8 @@ Before you begin, make sure you have the following installed:
 ### Recommended (Optional)
 
 - **VS Code** with the following extensions:
-  - ESLint (`dbaeumer.vscode-eslint`)
-  - Prettier (`esbenp.prettier-vscode`)
+  - Biome (`biomejs.biome`) — formatting and most linting
+  - ESLint (`dbaeumer.vscode-eslint`) — supplements Biome with a couple of promise-safety rules it doesn't cover
   - Vitest (`vitest.explorer`)
   - Error Lens (`usernamehw.errorlens`)
 - **Zed** editor (pre-configured for this project; simply open the repository).
@@ -197,8 +197,8 @@ When you change a type in a lower-level package (e.g., `@cognikit/core`), TypeSc
 
 We use automated tooling to enforce code style. Don't worry about getting it perfect — the pre-commit hook and CI will catch and fix most issues.
 
-- **Formatting:** Prettier (run `pnpm format` to format all files)
-- **Linting:** ESLint (run `pnpm lint` to check, `pnpm lint:fix` to auto-fix)
+- **Formatting and linting:** [Biome](https://biomejs.dev) handles both (run `pnpm format` to format, `pnpm lint` to check, `pnpm lint:fix` to auto-fix)
+- **Supplemental linting:** A minimal ESLint flat config (`@cognikit/eslint-config`) covers two type-aware promise-safety rules Biome doesn't yet implement (`no-floating-promises`, `no-misused-promises`)
 - **TypeScript:** Strict mode is enabled. All new code must compile without errors.
 
 ---
@@ -398,7 +398,7 @@ git add .
 git commit -m "feat(chat): add tool call support to useChat hook"
 ```
 
-> If your commit fails the pre-commit hook (e.g., linting errors), fix the issues and try again. The hook runs Prettier, ESLint, and commitlint.
+> If your commit fails the pre-commit hook (e.g., linting errors), fix the issues and try again. The hook runs Biome (format + lint, via lint-staged) and commitlint.
 
 ---
 
@@ -471,14 +471,14 @@ Closes #42
 
 ### 9.1 CI Checks
 
-When you open a PR, GitHub Actions will automatically run:
+When you open a PR, GitHub Actions (`.github/workflows/ci.yml`) will run `Lint` first, then fan out `Type Check`, `Test`, `Build`, `Changeset Check`, and `Bundle Size` in parallel:
 
-1. **Build** — Builds all packages in dependency order. Fails if there are TypeScript or build errors.
-2. **Test** — Runs the full test suite across all packages. Fails if any test fails.
-3. **Lint** — Runs ESLint across all packages. Fails if there are linting errors.
-4. **Format** — Runs Prettier check. Fails if any file is not formatted.
-5. **Size Check** — Verifies that bundle sizes are within the budget. Warns if close; fails if exceeded.
-6. **Changeset Check** — Verifies that a changeset is present (if needed) or that the PR is exempt.
+1. **Lint** — Runs Biome (formatting + most linting) across all packages. Fails on lint or formatting errors.
+2. **Type Check** — Runs `tsc` across all packages. Fails on type errors.
+3. **Test** — Runs the full test suite across all packages. Fails if any test fails.
+4. **Build** — Builds all packages. Fails if there are build errors.
+5. **Changeset Check** — Runs `pnpm changeset status` against `main`; fails if your PR changes a package without including a changeset (see [Step 6](#step-6-add-a-changeset) for when a changeset is required).
+6. **Bundle Size** — Checks `@cognikit/core`'s built size against its budget via `size-limit`. Other packages' budgets apply once they're implemented.
 
 All checks must pass before the PR can be merged. If a check fails:
 
@@ -506,9 +506,9 @@ Once all checks pass and a maintainer approves your PR, they will merge it. Cong
 
 After merge:
 
-- Your changes will be included in the next **Version Packages** PR (see ADR 0004).
-- When that PR is merged, your changes will be published to npm.
-- Your name will appear in the changelog and on the GitHub release.
+- Your changeset sits in `.changeset/` until a maintainer next runs `pnpm changeset version` (see [ADR 0004: Release Strategy](../adr/0004-release-strategy.md)) — this is a manual, maintainer-driven step, not something CI triggers automatically on every merge.
+- When the maintainer then runs `pnpm release` to publish, your change goes out to npm along with anything else accumulated since the last release.
+- Your name will appear in the changelog and on the GitHub release once that happens.
 
 ---
 
@@ -529,7 +529,7 @@ After merge:
 
 2. **Verify your Node.js version:**
    ```bash
-   node --version  # Should be ≥ 18.0.0
+   node --version  # Should be ≥ 20.0.0
    ```
 
 3. **Verify your pnpm version:**

@@ -12,8 +12,8 @@ Before diving in, please read our [Code of Conduct](./CODE_OF_CONDUCT.md). We're
 
 ## Prerequisites
 
-- **Node.js** 18+ (we recommend using [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm))
-- **pnpm** 8+ ([install instructions](https://pnpm.io/installation))
+- **Node.js** 20+ (we recommend using [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm))
+- **pnpm** 9+ ([install instructions](https://pnpm.io/installation))
 - **Git** 2.30+
 
 ---
@@ -210,8 +210,9 @@ Use this `package.json` template:
       "types": "./dist/index.d.ts"
     }
   },
-  "files": ["dist"],
+  "files": ["dist", "README.md", "LICENSE"],
   "scripts": {
+    "prepack": "cp ../../LICENSE ./LICENSE",
     "build": "tsup",
     "dev": "tsup --watch",
     "test": "vitest run",
@@ -222,6 +223,8 @@ Use this `package.json` template:
   }
 }
 ```
+
+If your package's `files` array declares `"LICENSE"` (recommended — see the `prepack` script above), you don't need to add a `LICENSE` file to the package directory yourself: `prepack` copies the repo root's `LICENSE` into place automatically before `npm pack`/`npm publish`. Without it, npm silently omits the missing file from the tarball rather than erroring — `@cognikit/core` shipped without a `LICENSE` for this exact reason until it was caught via `npm pack` and fixed.
 
 ### 3. Add Configuration
 

@@ -17,7 +17,7 @@ a rich set of React hooks and components (chat, voice, tool calling, artifacts).
 - **Lint/Format**: Biome (flat config)
 - **Test**: Vitest
 - **Versioning**: Changesets with independent package versioning
-- **CI**: GitHub Actions (lint → typecheck → test → build)
+- **CI**: GitHub Actions (lint, then typecheck/test/build/changeset-check/size in parallel; release is manual — see [ADR 0004](./docs/adr/0004-release-strategy.md))
 
 ---
 
@@ -29,22 +29,25 @@ a rich set of React hooks and components (chat, voice, tool calling, artifacts).
 
 | Item | Details |
 |------|---------|
-| ✅ Core types | `Message`, `ToolCall`, `ToolResult`, `StreamChunk` (7-way union), `Provider`, `ChatOptions`, lifecycle states — `packages/core/src/types.ts` |
-| ✅ SSE parser | Low-level SSE parsing: `parseSSEStream()` — handles partial lines, CR/LF/CRLF, comments, multi-line data, mid-stream abort via `AbortSignal` — `packages/core/src/stream/sse-parser.ts` |
-| ✅ Chunk decoder | Typed chunk decoding: `readStreamChunks()` — auto-detects provider format via adapter registry (OpenAI, Anthropic, Gemini, CogniKit) — `packages/core/src/stream/chunk-decoder.ts` |
-| ✅ Streaming pipeline | `runChat()` push API (callbacks, auto-assembly, abort) + `streamChat()` pull API (async iterable). Fetch → retry → SSE decode — `packages/core/src/stream/pipeline.ts` |
-| ✅ Retry with backoff | Exponential backoff + full jitter, configurable retry predicates — `packages/core/src/stream/retry.ts` |
+| ✅ Core types | `Message` (string or multi-modal `ContentPart[]` content), `ToolCall`, `ToolResult`, `StreamChunk` (8-way union incl. `reasoning-delta`), `Provider`, `ChatOptions` (incl. generation params, `stream: false`), lifecycle states — `packages/core/src/types.ts` |
+| ✅ SSE parser | Low-level SSE parsing: `parseSSEStream()` — handles partial lines (including mid-UTF-8-byte splits, via a persisted streaming `TextDecoder`), CR/LF/CRLF, comments, multi-line data, mid-stream abort via `AbortSignal` — `packages/core/src/stream/sse-parser.ts` |
+| ✅ Chunk decoder | Typed chunk decoding: `readStreamChunks()` — auto-detects provider format via adapter registry (OpenAI, Anthropic, Gemini, CogniKit), decodes parallel tool calls and multiple completion choices/candidates per event, resolves Anthropic's tool-call/delta ID correlation — `packages/core/src/stream/chunk-decoder.ts` |
+| ✅ Streaming pipeline | `runChat()` push API (callbacks, auto-assembly, abort) + `streamChat()` pull API (async iterable). Fetch → retry → SSE decode, or non-streaming JSON decode when `stream: false` — `packages/core/src/stream/pipeline.ts` |
+| ✅ Retry with backoff | Exponential backoff + full jitter, `Retry-After` header support (delta-seconds and HTTP-date), configurable retry predicates — `packages/core/src/stream/retry.ts` |
 | ✅ Middleware system | Request/chunk/error interception, built-in auth + debug middleware — `packages/core/src/middleware.ts` |
 | ✅ Request deduplication | In-flight request caching, chunk buffering for concurrent consumers — `packages/core/src/dedup.ts` |
-| ✅ State machines | XState v5 chat and stream lifecycle machines — `packages/core/src/state/*.ts` |
-| ✅ Provider adapters | Auto-detection of OpenAI, Anthropic, Gemini, and CogniKit stream formats — `packages/core/src/stream/adapters/*.ts` |
-| ✅ Tests | 146 tests across 12 files |
+| ✅ State machines | XState v5 chat and stream lifecycle machines (incl. reasoning buffer) — `packages/core/src/state/*.ts` |
+| ✅ Provider adapters | Auto-detection of OpenAI, Anthropic (incl. extended thinking), Gemini, and CogniKit stream formats, plus non-streaming JSON response decoders — `packages/core/src/stream/adapters/*.ts`, `packages/core/src/stream/adapters/responses/*.ts` |
+| ✅ Recorded-fixture testing | Contract tests replay real captured provider SSE bytes with no network access; a `fast-check` fuzz suite re-fragments those bytes at random byte offsets to catch chunk-boundary bugs — `packages/core/src/__tests__/{contract,fuzz,fixtures/recorded}/` |
+| ✅ Tests | 250 tests across 20 files |
+
+See `.changeset/*.md` for the detailed per-change writeups of the real-world-gap fixes above (parallel tool calls/multi-choice, extended thinking, multi-modal content, generation params + non-streaming mode, retry classification + `Retry-After`) — each includes a `### Breaking Changes` section where applicable.
 
 ### Remaining in Phase 1
 
 | # | Item | Status |
 |---|------|--------|
-| 10 | Push test coverage to 90%+ | 📋 |
+| 10 | Push test coverage to 90%+ (re-check now that the suite has grown to 250 tests — not re-measured as part of this pass) | 📋 |
 
 ---
 
@@ -78,7 +81,7 @@ cognikit/
 │   ├── architecture/     # Architecture docs
 │   └── contributing/     # Contributor guides
 ├── examples/             # Standalone example projects
-└── .github/workflows/    # CI/CD (ci.yml, release.yml, preview-docs.yml)
+└── .github/workflows/    # CI/CD (ci.yml: lint/typecheck/test/build/changeset-check/size; preview-docs.yml)
 ```
 
 ---
@@ -182,6 +185,19 @@ pnpm clean                       # Remove dist + node_modules
 5. **Tree-shakeable** — fine-grained exports; no barrel re-exports that defeat tree shaking
 6. **Provider-agnostic** — no vendor-specific code; your backend routes to any model
 
+### State Management
+
+`@cognikit/core` ships two ways to consume a stream, for two different audiences —
+don't try to unify them:
+
+- `runChat()` — Promise-based, non-framework convenience API. Accumulates text
+  internally purely to build its own `ChatResponse` return value.
+- `chatMachine` / `streamMachine` (`packages/core/src/state/*.ts`) — XState v5
+  machines exposing full lifecycle state (loading/error/retry). **This is the
+  intended state store for `@cognikit/react`'s future `useChat` hook** — build
+  it by dispatching `SEND`/`CHUNK`/`DONE`/`ERROR`/`ABORT` events while iterating
+  `streamChat()`, not by wrapping `runChat()`.
+
 For more detail, see:
 - [DESIGN_PRINCIPLES.md](./DESIGN_PRINCIPLES.md)
 - [API_GUIDELINES.md](./API_GUIDELINES.md)
@@ -196,5 +212,5 @@ For more detail, see:
 
 ---
 
-**Last Updated**: July 2026
+**Last Updated**: 2026-07-23
 **Current Phase**: 1 (Core Runtime) — 12/13 items complete

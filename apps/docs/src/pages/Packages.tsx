@@ -2,47 +2,100 @@ const PACKAGES = [
   {
     name: '@cognikit/core',
     icon: 'C',
+    status: 'Implemented',
     description:
-      'Core primitives for building AI applications. Includes providers, stream handling, message types, and the foundational API that all other packages build on.',
+      'Protocol types, streaming pipeline (SSE parsing, chunk decoding, provider adapters), retry, middleware, request dedup, and XState lifecycle state machines. Framework-agnostic — the foundation every other package builds on.',
   },
   {
     name: '@cognikit/react',
     icon: 'R',
+    status: 'Roadmap',
+    description: 'React hooks and bindings on top of @cognikit/core, starting with useChat.',
+  },
+  {
+    name: '@cognikit/chat',
+    icon: 'CH',
+    status: 'Roadmap',
+    description: 'Chat UI components and hooks (ChatMessages, ChatInput, useThread).',
+  },
+  {
+    name: '@cognikit/tools',
+    icon: 'T',
+    status: 'Roadmap',
+    description: 'Tool/function-calling definitions, schema validation, and execution.',
+  },
+  {
+    name: '@cognikit/agents',
+    icon: 'AG',
+    status: 'Roadmap',
+    description: 'Agent orchestration: observe → plan → act → reflect loops, memory, tool use.',
+  },
+  {
+    name: '@cognikit/artifacts',
+    icon: 'AR',
+    status: 'Roadmap',
     description:
-      'React bindings for CogniKit. Provides hooks like useChat, useCompletion, and useStream with full Suspense, Error Boundary, and concurrent rendering support.',
+      'Rendering and management of generative artifacts (code, images, charts, diagrams).',
+  },
+  {
+    name: '@cognikit/voice',
+    icon: 'V',
+    status: 'Roadmap',
+    description: 'Voice input and output components — speech-to-text, text-to-speech, VAD.',
+  },
+  {
+    name: '@cognikit/markdown',
+    icon: 'M',
+    status: 'Roadmap',
+    description: 'Markdown rendering components for AI-generated content.',
+  },
+  {
+    name: '@cognikit/citations',
+    icon: 'CI',
+    status: 'Roadmap',
+    description: 'Citation and source tracking components.',
+  },
+  {
+    name: '@cognikit/devtools',
+    icon: 'D',
+    status: 'Roadmap',
+    description:
+      'Developer tooling: streaming debugger, tool-call trace viewer, state machine visualizer.',
+  },
+  {
+    name: '@cognikit/analytics',
+    icon: 'AN',
+    status: 'Roadmap',
+    description: 'Usage analytics and telemetry.',
+  },
+  {
+    name: '@cognikit/observability',
+    icon: 'O',
+    status: 'Roadmap',
+    description: 'OpenTelemetry integration: traces, spans, token/latency metrics.',
+  },
+  {
+    name: '@cognikit/streaming',
+    icon: 'S',
+    status: 'Roadmap',
+    description: 'Standalone streaming utilities.',
   },
   {
     name: '@cognikit/utils',
     icon: 'U',
-    description:
-      'Shared utility functions for message formatting, token estimation, prompt templating, and other common tasks when working with AI APIs.',
+    status: 'Roadmap',
+    description: 'General-purpose utility functions shared across CogniKit packages.',
   },
-  {
-    name: '@cognikit/adapters',
-    icon: 'A',
-    description:
-      'Provider adapters for OpenAI, Anthropic, Google, and more. Each adapter normalizes the provider API into a unified interface used by the core.',
-  },
-  {
-    name: '@cognikit/types',
-    icon: 'T',
-    description:
-      'Shared TypeScript type definitions used across all CogniKit packages. Includes types for messages, providers, streams, tools, and configuration.',
-  },
-  {
-    name: '@cognikit/tsconfig',
-    icon: 'TS',
-    description:
-      'Shared TypeScript configuration presets for CogniKit packages and projects. Provides base tsconfig files for consistent compilation settings.',
-  },
-];
+] as const;
 
 export default function Packages() {
   return (
     <article className="doc-page">
       <h1>Packages</h1>
       <p className="doc-subtitle">
-        CogniKit is organized into focused, composable packages. Each package does one thing well.
+        CogniKit is organized into focused, composable packages. Only <code>@cognikit/core</code> is
+        implemented today — everything else below is scaffolded and tracked on the{' '}
+        <a href="https://github.com/cognikit-labs/cognikit/blob/main/ROADMAP.md">Roadmap</a>.
       </p>
 
       <div className="packages-grid">
@@ -53,6 +106,9 @@ export default function Packages() {
               <h3>
                 <code>{pkg.name}</code>
               </h3>
+              <span className={`package-status package-status-${pkg.status.toLowerCase()}`}>
+                {pkg.status}
+              </span>
             </div>
             <p>{pkg.description}</p>
           </div>
@@ -61,41 +117,54 @@ export default function Packages() {
 
       <h2>Package Relationships</h2>
       <p>
-        Packages are designed to have minimal dependencies on each other. Here&apos;s how they
-        relate:
+        <code>@cognikit/core</code> is the only foundation package — everything else depends on it
+        directly, or on <code>@cognikit/react</code> for UI-bound packages. See{' '}
+        <a href="https://github.com/cognikit-labs/cognikit/blob/main/docs/adr/0003-package-boundaries.md">
+          ADR 0003
+        </a>{' '}
+        for the full dependency graph.
       </p>
 
       <ul>
         <li>
-          <code>@cognikit/types</code> — Zero dependencies. Types used by everything else.
-        </li>
-        <li>
-          <code>@cognikit/core</code> — Depends on <code>@cognikit/types</code>. The foundation.
-        </li>
-        <li>
-          <code>@cognikit/adapters</code> — Depends on <code>@cognikit/core</code>. Plugs into
-          providers.
+          <code>@cognikit/core</code> — Zero internal dependencies (one external dependency:{' '}
+          <code>xstate</code>). The foundation.
         </li>
         <li>
           <code>@cognikit/react</code> — Depends on <code>@cognikit/core</code>. React-specific
-          layer.
+          layer; <code>react</code> is a peer dependency.
         </li>
         <li>
-          <code>@cognikit/utils</code> — Standalone utilities with optional core types.
+          <code>@cognikit/tools</code>, <code>@cognikit/analytics</code>,{' '}
+          <code>@cognikit/observability</code> — Depend on <code>@cognikit/core</code> directly.
+        </li>
+        <li>
+          <code>@cognikit/agents</code> — Depends on <code>@cognikit/core</code>,{' '}
+          <code>@cognikit/tools</code>, and <code>@cognikit/streaming</code>.
+        </li>
+        <li>
+          <code>@cognikit/chat</code>, <code>@cognikit/voice</code>, <code>@cognikit/devtools</code>
+          , <code>@cognikit/markdown</code>, <code>@cognikit/citations</code> — Depend on{' '}
+          <code>@cognikit/react</code> for their UI layer.
         </li>
       </ul>
 
       <h2>Versioning</h2>
       <p>
-        All CogniKit packages share a single version number. When you install packages together,
-        they are guaranteed to be compatible. This keeps dependency management simple and
-        predictable.
+        CogniKit packages are versioned <strong>independently</strong> using{' '}
+        <a href="https://github.com/changesets/changesets">Changesets</a> — a patch to one package
+        does not bump another. Check each package&apos;s own version before assuming compatibility;
+        during the pre-1.0 phase, minor version bumps may include breaking changes (see{' '}
+        <a href="https://github.com/cognikit-labs/cognikit/blob/main/docs/adr/0005-versioning-strategy.md">
+          ADR 0005
+        </a>
+        ).
       </p>
 
       <blockquote>
         <p>
           <strong>Tip:</strong> Install only the packages you actually need. Every package is fully
-          treeshakable, so unused code won&apos;t end up in your bundle.
+          tree-shakable, so unused code won&apos;t end up in your bundle.
         </p>
       </blockquote>
     </article>

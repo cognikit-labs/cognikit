@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RETRY_CONFIG,
   calculateBackoff,
+  errorFromException,
   errorFromResponse,
   isRetryableError,
+  parseRetryAfter,
 } from '../stream/retry.js';
 import type { RetryableError } from '../stream/retry.js';
 
@@ -87,11 +89,58 @@ describe('calculateBackoff', () => {
       initialDelay: 500,
       maxDelay: 10000,
       backoffFactor: 3,
+      maxRetryAfterDelay: 120000,
     };
     const delay = calculateBackoff(2, custom);
     const maxExpected = custom.initialDelay * custom.backoffFactor ** 2;
     expect(delay).toBeGreaterThanOrEqual(0);
     expect(delay).toBeLessThanOrEqual(Math.min(maxExpected, custom.maxDelay));
+  });
+
+  it('uses retryAfterMs directly (no jitter) when provided', () => {
+    const delay = calculateBackoff(0, DEFAULT_RETRY_CONFIG, 5000);
+    expect(delay).toBe(5000);
+  });
+
+  it('caps retryAfterMs at maxRetryAfterDelay', () => {
+    const delay = calculateBackoff(0, DEFAULT_RETRY_CONFIG, 999999);
+    expect(delay).toBe(DEFAULT_RETRY_CONFIG.maxRetryAfterDelay);
+  });
+
+  it('clamps a negative retryAfterMs to zero', () => {
+    const delay = calculateBackoff(0, DEFAULT_RETRY_CONFIG, -500);
+    expect(delay).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parseRetryAfter
+// ---------------------------------------------------------------------------
+
+describe('parseRetryAfter', () => {
+  it('parses delay-seconds form', () => {
+    expect(parseRetryAfter('120')).toBe(120000);
+  });
+
+  it('parses HTTP-date form', () => {
+    const future = new Date(Date.now() + 60000).toUTCString();
+    const ms = parseRetryAfter(future);
+    expect(ms).toBeGreaterThan(55000);
+    expect(ms).toBeLessThanOrEqual(60000);
+  });
+
+  it('returns undefined for missing header', () => {
+    expect(parseRetryAfter(null)).toBeUndefined();
+    expect(parseRetryAfter(undefined)).toBeUndefined();
+  });
+
+  it('returns undefined for unparseable header', () => {
+    expect(parseRetryAfter('not-a-valid-value')).toBeUndefined();
+  });
+
+  it('clamps a past HTTP-date to zero', () => {
+    const past = new Date(Date.now() - 60000).toUTCString();
+    expect(parseRetryAfter(past)).toBe(0);
   });
 });
 
@@ -118,6 +167,75 @@ describe('errorFromResponse', () => {
 
     expect(err.message.length).toBeLessThan(300);
     expect(err.status).toBe(500);
+  });
+
+  it('extracts retryAfterMs from a Retry-After header', () => {
+    const response = {
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: new Headers({ 'retry-after': '30' }),
+    } as Response;
+    const err = errorFromResponse(response, '{}');
+    expect(err.retryAfterMs).toBe(30000);
+  });
+
+  it('leaves retryAfterMs undefined when there is no headers object', () => {
+    const response = { status: 500, statusText: 'Internal Error' } as Response;
+    const err = errorFromResponse(response, '{}');
+    expect(err.retryAfterMs).toBeUndefined();
+  });
+
+  it('leaves retryAfterMs undefined when the header is absent', () => {
+    const response = {
+      status: 500,
+      statusText: 'Internal Error',
+      headers: new Headers(),
+    } as Response;
+    const err = errorFromResponse(response, '{}');
+    expect(err.retryAfterMs).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// errorFromException
+// ---------------------------------------------------------------------------
+
+describe('errorFromException', () => {
+  it('preserves status/retryable/retryAfterMs already attached to the error', () => {
+    const err = Object.assign(new Error('nope'), {
+      status: 400,
+      retryable: false,
+      retryAfterMs: undefined,
+    });
+    const result = errorFromException(err);
+    expect(result.status).toBe(400);
+    expect(result.retryable).toBe(false);
+    expect(result.cause).toBe(err);
+  });
+
+  it('preserves retryAfterMs from errorFromResponse-produced errors', () => {
+    const response = {
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: new Headers({ 'retry-after': '5' }),
+    } as Response;
+    const responseErr = errorFromResponse(response, '{}');
+    const result = errorFromException(responseErr);
+    expect(result.retryAfterMs).toBe(5000);
+    expect(result.status).toBe(429);
+  });
+
+  it('defaults status/retryable/retryAfterMs to undefined for a plain Error', () => {
+    const result = errorFromException(new Error('network down'));
+    expect(result.status).toBeUndefined();
+    expect(result.retryable).toBeUndefined();
+    expect(result.retryAfterMs).toBeUndefined();
+  });
+
+  it('handles non-Error thrown values', () => {
+    const result = errorFromException('a plain string');
+    expect(result.message).toBe('a plain string');
+    expect(result.status).toBeUndefined();
   });
 });
 

@@ -172,7 +172,7 @@ export function debugMiddleware(prefix = '[CogniKit]'): StreamMiddleware {
       if (chunk.type === 'error') {
         console.warn(`${prefix} error:`, chunk.error);
       } else if (chunk.type === 'finish') {
-      } else {
+        console.info(`${prefix} finished:`, chunk.finishReason);
       }
     },
     onError(error) {

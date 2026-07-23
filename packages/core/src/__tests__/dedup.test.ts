@@ -16,6 +16,18 @@ async function* mockStream(...chunks: StreamChunk[]): AsyncGenerator<StreamChunk
   }
 }
 
+function createDeferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 describe('defaultDedupKey', () => {
   it('generates same key for identical options', () => {
     const opts1 = {
@@ -36,6 +48,29 @@ describe('defaultDedupKey', () => {
       api: 'https://api.example.com/chat',
       messages: [{ id: '1', role: 'user' as const, content: 'B' }],
     });
+    expect(a).not.toBe(b);
+  });
+
+  const baseOptions = {
+    api: 'https://api.example.com/chat',
+    messages: [{ id: '1', role: 'user' as const, content: 'Hello' }],
+  };
+
+  it.each([
+    ['topP', { topP: 0.9 }],
+    ['stop', { stop: ['\n'] }],
+    ['presencePenalty', { presencePenalty: 0.5 }],
+    ['frequencyPenalty', { frequencyPenalty: 0.5 }],
+    ['seed', { seed: 42 }],
+    ['responseFormat', { responseFormat: { type: 'json_object' as const } }],
+    ['toolChoice', { toolChoice: 'required' as const }],
+  ])('generates a different key when %s differs (regression)', (_name, override) => {
+    // Regression test: requests differing only in one of these generation
+    // parameters previously collided on the same dedup key, meaning one
+    // caller could silently receive a stream generated with another
+    // caller's sampling configuration.
+    const a = defaultDedupKey(baseOptions);
+    const b = defaultDedupKey({ ...baseOptions, ...override });
     expect(a).not.toBe(b);
   });
 });
@@ -122,6 +157,58 @@ describe('createDedupCache', () => {
       /* noop */
     }
     expect(calls).toBe(2);
+  });
+
+  it('delivers chunks to a joiner incrementally, not batched at the end', async () => {
+    const gate1 = createDeferred();
+    const gate2 = createDeferred();
+
+    async function* factory(): AsyncGenerator<StreamChunk> {
+      yield textChunk('first');
+      await gate1.promise;
+      yield textChunk('second');
+      await gate2.promise;
+      yield finishChunk();
+    }
+
+    const key = 'incremental';
+    const joinerChunks: StreamChunk[] = [];
+
+    const producerDone = (async () => {
+      for await (const _ of dedup.deduplicate(key, factory)) {
+        /* noop */
+      }
+    })();
+
+    // Let the producer emit the first chunk and buffer it before the joiner starts.
+    await flush();
+
+    const joinerDone = (async () => {
+      for await (const chunk of dedup.deduplicate(key, factory)) {
+        joinerChunks.push(chunk);
+      }
+    })();
+
+    // The joiner should already have the buffered "first" chunk even though the
+    // producer is still paused on gate1 (stream has not finished).
+    await flush();
+    expect(joinerChunks.some((c) => c.type === 'text-delta' && c.textDelta === 'first')).toBe(true);
+    expect(joinerChunks.some((c) => c.type === 'text-delta' && c.textDelta === 'second')).toBe(
+      false,
+    );
+
+    // Release the second chunk without finishing the stream — the joiner must
+    // receive it right away, not wait until the whole stream completes.
+    gate1.resolve();
+    await flush();
+    expect(joinerChunks.some((c) => c.type === 'text-delta' && c.textDelta === 'second')).toBe(
+      true,
+    );
+    expect(joinerChunks.some((c) => c.type === 'finish')).toBe(false);
+
+    gate2.resolve();
+    await Promise.all([producerDone, joinerDone]);
+    expect(joinerChunks.some((c) => c.type === 'finish')).toBe(true);
   });
 
   it('tracks cache size', () => {

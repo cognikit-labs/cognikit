@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   applyChunkMiddleware,
   applyErrorMiddleware,
@@ -208,5 +208,40 @@ describe('debugMiddleware', () => {
   it('accepts custom prefix', () => {
     const mw = debugMiddleware('[Test]');
     expect(mw.name).toBe('debug');
+  });
+
+  it('logs error chunks via console.warn', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mw = debugMiddleware('[Test]');
+    mw.transformChunk?.({ type: 'error', error: 'boom', code: 'FAIL' });
+    expect(warnSpy).toHaveBeenCalledWith('[Test] error:', 'boom');
+    warnSpy.mockRestore();
+  });
+
+  it('logs finish chunks via console.info', () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const mw = debugMiddleware('[Test]');
+    mw.transformChunk?.({ type: 'finish', finishReason: 'stop' });
+    expect(infoSpy).toHaveBeenCalledWith('[Test] finished:', 'stop');
+    infoSpy.mockRestore();
+  });
+
+  it('does not log for other chunk types', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const mw = debugMiddleware('[Test]');
+    mw.transformChunk?.({ type: 'text-delta', textDelta: 'hi' });
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(infoSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
+
+  it('logs pipeline errors via console.error', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mw = debugMiddleware('[Test]');
+    mw.onError?.(new Error('pipeline broke'));
+    expect(errorSpy).toHaveBeenCalledWith('[Test] pipeline error:', 'pipeline broke');
+    errorSpy.mockRestore();
   });
 });

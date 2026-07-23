@@ -4,12 +4,17 @@
  * Gemini returns SSE events where each data line is a JSON object
  * with a `candidates` array. Each candidate contains `content.parts[]`
  * with text or other content types.
+ *
+ * A single event can carry multiple candidates (multiple requested
+ * completions) and a candidate's parts can carry multiple concurrent
+ * function calls — this adapter loops both and can return multiple
+ * StreamChunks per event.
  */
 
 import type { CompletionUsage, FinishChunk, StreamChunk } from '../../types.js';
 import type { SSEEvent } from '../sse-parser.js';
 
-function mapFinishReason(raw: string | undefined): FinishChunk['finishReason'] | null {
+export function mapFinishReason(raw: string | undefined): FinishChunk['finishReason'] | null {
   switch (raw) {
     case 'STOP':
       return 'stop';
@@ -24,7 +29,7 @@ function mapFinishReason(raw: string | undefined): FinishChunk['finishReason'] |
   }
 }
 
-function mapUsage(raw: unknown): CompletionUsage | undefined {
+export function mapUsage(raw: unknown): CompletionUsage | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const u = raw as Record<string, number>;
   const prompt = u.promptTokenCount ?? 0;
@@ -34,7 +39,57 @@ function mapUsage(raw: unknown): CompletionUsage | undefined {
   return { promptTokens: prompt, completionTokens: candidates, totalTokens: total };
 }
 
-export function decodeGeminiChunk(event: SSEEvent): StreamChunk | null {
+/** Decode a single candidate into zero or more StreamChunks. */
+function decodeCandidate(
+  candidate: Record<string, unknown>,
+  usage: CompletionUsage | undefined,
+): { chunks: StreamChunk[]; finished: boolean } {
+  const index = typeof candidate.index === 'number' ? candidate.index : undefined;
+  const content = candidate.content as Record<string, unknown> | undefined;
+  const parts = content?.parts as Array<Record<string, unknown>> | undefined;
+
+  const finishReason = mapFinishReason(candidate.finishReason as string | undefined);
+  if (finishReason) {
+    return { chunks: [{ type: 'finish', finishReason, usage, index }], finished: true };
+  }
+
+  const chunks: StreamChunk[] = [];
+
+  if (parts) {
+    let textContent = '';
+    for (const part of parts) {
+      if (typeof part.text === 'string') {
+        textContent += part.text;
+      }
+    }
+    if (textContent) {
+      chunks.push({ type: 'text-delta', textDelta: textContent, index });
+    }
+
+    parts.forEach((part, partIndex) => {
+      if (part.functionCall && typeof part.functionCall === 'object') {
+        const fc = part.functionCall as Record<string, unknown>;
+        const name = String(fc.name ?? 'gemini-tool');
+        chunks.push({
+          type: 'tool-call',
+          // Gemini's streaming API doesn't expose a native call id — this
+          // key is synthesized purely for CogniKit-internal correlation
+          // within this one stream and has no server-side meaning.
+          toolCall: {
+            id: `gemini-c${index ?? 0}-p${partIndex}-${name}`,
+            type: 'function',
+            function: { name, arguments: JSON.stringify(fc.args ?? {}) },
+          },
+          index,
+        });
+      }
+    });
+  }
+
+  return { chunks, finished: false };
+}
+
+export function decodeGeminiChunk(event: SSEEvent): StreamChunk[] | null {
   let payload: Record<string, unknown>;
   try {
     payload = JSON.parse(event.data);
@@ -42,62 +97,27 @@ export function decodeGeminiChunk(event: SSEEvent): StreamChunk | null {
     return null;
   }
 
-  // Detect Gemni format by candidates array (and not OpenAI's object field)
+  // Detect Gemini format by candidates array (and not OpenAI's object field)
   const candidates = payload.candidates as Array<Record<string, unknown>> | undefined;
   if (!candidates?.length) return null;
   if (payload.object === 'chat.completion.chunk') return null; // it's OpenAI
 
-  const candidate = candidates[0];
-  const content = candidate.content as Record<string, unknown> | undefined;
-  const parts = content?.parts as Array<Record<string, unknown>> | undefined;
-
-  // Check finish reason first — terminal chunk with text+finish
-  const finishReason = mapFinishReason(candidate.finishReason as string | undefined);
   const usage = mapUsage(payload.usageMetadata);
+  const results: StreamChunk[] = [];
+  let anyFinished = false;
 
-  if (finishReason) {
-    return { type: 'finish', finishReason, usage };
+  for (const candidate of candidates) {
+    const { chunks, finished } = decodeCandidate(candidate, usage);
+    results.push(...chunks);
+    if (finished) anyFinished = true;
   }
 
-  // Usage-only chunk (some responses send usage separately)
-  if (usage) {
-    return { type: 'metadata', metadata: { event: 'usage', usage } };
+  // Usage sometimes arrives on its own, before any candidate has finished
+  // (e.g. an interim usage-only update) — surface it once per event rather
+  // than attaching it to every candidate's chunks.
+  if (usage && !anyFinished && results.length === 0) {
+    results.push({ type: 'metadata', metadata: { event: 'usage', usage } });
   }
 
-  // Text content
-  if (parts) {
-    let textContent = '';
-
-    for (const part of parts) {
-      if (typeof part.text === 'string') {
-        textContent += part.text;
-      }
-    }
-
-    if (textContent) {
-      return { type: 'text-delta', textDelta: textContent };
-    }
-  }
-
-  // Tool calls
-  if (parts) {
-    for (const part of parts) {
-      if (part.functionCall && typeof part.functionCall === 'object') {
-        const fc = part.functionCall as Record<string, unknown>;
-        return {
-          type: 'tool-call',
-          toolCall: {
-            id: String(fc.name ?? 'gemini-tool'),
-            type: 'function',
-            function: {
-              name: String(fc.name ?? ''),
-              arguments: JSON.stringify(fc.args ?? {}),
-            },
-          },
-        };
-      }
-    }
-  }
-
-  return null;
+  return results;
 }

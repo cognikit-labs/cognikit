@@ -1,0 +1,7 @@
+{
+  "provider": "openai",
+  "scenario": "multi-choice-n2",
+  "source": "hand-crafted, modeling `n=2` as interleaved per-choice events distinguished by `choices[].index` — NOT a live-recorded response and the exact interleaving/batching behavior is unverified against a real API call. Run `pnpm fixtures:record openai` with a real OPENAI_API_KEY to replace with a real capture.",
+  "recordedAt": null,
+  "model": "gpt-4o-2024-08-06"
+}

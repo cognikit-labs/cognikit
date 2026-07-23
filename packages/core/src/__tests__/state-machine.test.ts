@@ -56,6 +56,15 @@ describe('chatMachine', () => {
     expect(actor.getSnapshot().context.streamBuffer).toBe('Hello world');
   });
 
+  it('accumulates reasoning-delta chunks in reasoningBuffer', () => {
+    const actor = createActor(chatMachine);
+    actor.start();
+    actor.send({ type: 'SEND', messages: [{ id: '1', role: 'user', content: 'Hi' }] });
+    actor.send({ type: 'CHUNK', chunk: { type: 'reasoning-delta', textDelta: 'Let me ' } });
+    actor.send({ type: 'CHUNK', chunk: { type: 'reasoning-delta', textDelta: 'think.' } });
+    expect(actor.getSnapshot().context.reasoningBuffer).toBe('Let me think.');
+  });
+
   it('RESET returns to idle from any final state', () => {
     const actor = createActor(chatMachine);
     actor.start();

@@ -1,0 +1,154 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`OpenAI contract > decodes multi-choice-n2.raw.sse 1`] = `
+[
+  {
+    "metadata": {
+      "index": 0,
+      "role": "assistant",
+    },
+    "type": "metadata",
+  },
+  {
+    "metadata": {
+      "index": 1,
+      "role": "assistant",
+    },
+    "type": "metadata",
+  },
+  {
+    "index": 0,
+    "textDelta": "Option A",
+    "type": "text-delta",
+  },
+  {
+    "index": 1,
+    "textDelta": "Option B",
+    "type": "text-delta",
+  },
+  {
+    "finishReason": "stop",
+    "index": 0,
+    "type": "finish",
+    "usage": undefined,
+  },
+  {
+    "finishReason": "stop",
+    "index": 1,
+    "type": "finish",
+    "usage": undefined,
+  },
+  {
+    "finishReason": "stop",
+    "type": "finish",
+  },
+]
+`;
+
+exports[`OpenAI contract > decodes parallel-tool-calls.raw.sse 1`] = `
+[
+  {
+    "metadata": {
+      "index": 0,
+      "role": "assistant",
+    },
+    "type": "metadata",
+  },
+  {
+    "index": 0,
+    "providerIndex": "0",
+    "toolCall": {
+      "function": {
+        "arguments": "",
+        "name": "get_weather",
+      },
+      "id": "call_abc",
+      "type": "function",
+    },
+    "type": "tool-call",
+  },
+  {
+    "index": 0,
+    "providerIndex": "1",
+    "toolCall": {
+      "function": {
+        "arguments": "",
+        "name": "get_time",
+      },
+      "id": "call_def",
+      "type": "function",
+    },
+    "type": "tool-call",
+  },
+  {
+    "delta": "{"ci",
+    "index": 0,
+    "providerIndex": "0",
+    "toolCallId": "call_abc",
+    "type": "tool-call-delta",
+  },
+  {
+    "delta": "{"tz",
+    "index": 0,
+    "providerIndex": "1",
+    "toolCallId": "call_def",
+    "type": "tool-call-delta",
+  },
+  {
+    "delta": "ty":"NYC"}",
+    "index": 0,
+    "providerIndex": "0",
+    "toolCallId": "call_abc",
+    "type": "tool-call-delta",
+  },
+  {
+    "delta": "":"UTC"}",
+    "index": 0,
+    "providerIndex": "1",
+    "toolCallId": "call_def",
+    "type": "tool-call-delta",
+  },
+  {
+    "finishReason": "tool-calls",
+    "index": 0,
+    "type": "finish",
+    "usage": undefined,
+  },
+  {
+    "finishReason": "stop",
+    "type": "finish",
+  },
+]
+`;
+
+exports[`OpenAI contract > decodes text-only.raw.sse 1`] = `
+[
+  {
+    "metadata": {
+      "index": 0,
+      "role": "assistant",
+    },
+    "type": "metadata",
+  },
+  {
+    "index": 0,
+    "textDelta": "Hello",
+    "type": "text-delta",
+  },
+  {
+    "index": 0,
+    "textDelta": "!",
+    "type": "text-delta",
+  },
+  {
+    "finishReason": "stop",
+    "index": 0,
+    "type": "finish",
+    "usage": undefined,
+  },
+  {
+    "finishReason": "stop",
+    "type": "finish",
+  },
+]
+`;

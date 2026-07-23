@@ -116,12 +116,21 @@ function createSSEResponse(chunks: string[]): Response {
   } as Response;
 }
 
-function createErrorResponse(status: number): Response {
+function createErrorResponse(status: number, headers?: Record<string, string>): Response {
   return {
     ok: false,
     status,
     statusText: status === 429 ? 'Too Many Requests' : 'Internal Server Error',
     text: async () => `Error ${status}`,
+    headers: new Headers(headers),
+  } as Response;
+}
+
+function createJSONResponse(payload: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => payload,
   } as Response;
 }
 
@@ -184,6 +193,64 @@ describe('runChat', () => {
     expect(response.message.content).toBe('Hello World');
     expect(response.message.role).toBe('assistant');
     expect(response.finishReason).toBe('stop');
+  });
+
+  it('accumulates reasoning-delta chunks into message.reasoning, split on signature', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      createSSEResponse([
+        '{"type":"reasoning-delta","textDelta":"Let me "}',
+        '{"type":"reasoning-delta","textDelta":"think about this."}',
+        '{"type":"reasoning-delta","textDelta":"","signature":"sig-abc"}',
+        '{"type":"text-delta","textDelta":"The answer is 42."}',
+        '{"type":"finish","finishReason":"stop"}',
+      ]),
+    );
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+    });
+
+    const response = await done;
+    expect(response.message.reasoning).toEqual([
+      { text: 'Let me think about this.', signature: 'sig-abc' },
+    ]);
+    expect(response.message.content).toBe('The answer is 42.');
+  });
+
+  it('flushes a trailing reasoning block with no signature (OpenAI-style)', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      createSSEResponse([
+        '{"type":"reasoning-delta","textDelta":"Thinking..."}',
+        '{"type":"text-delta","textDelta":"Answer."}',
+        '{"type":"finish","finishReason":"stop"}',
+      ]),
+    );
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+    });
+
+    const response = await done;
+    expect(response.message.reasoning).toEqual([{ text: 'Thinking...' }]);
+  });
+
+  it('leaves message.reasoning undefined when no reasoning chunks arrive', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      createSSEResponse([
+        '{"type":"text-delta","textDelta":"Hi"}',
+        '{"type":"finish","finishReason":"stop"}',
+      ]),
+    );
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+    });
+
+    const response = await done;
+    expect(response.message.reasoning).toBeUndefined();
   });
 
   it('done resolves with ChatResponse containing assembled message', async () => {
@@ -260,6 +327,117 @@ describe('runChat', () => {
     expect(body.stream).toBe(true);
   });
 
+  it('forwards multi-modal content parts untouched in the request body', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"I see a cat."}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [
+        {
+          id: '1',
+          role: 'user',
+          content: [
+            { type: 'text', text: 'What is in this image?' },
+            { type: 'image', url: 'https://example.com/cat.png' },
+          ],
+        },
+      ],
+    });
+
+    await done;
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body);
+    expect(body.messages[0].content).toEqual([
+      { type: 'text', text: 'What is in this image?' },
+      { type: 'image', url: 'https://example.com/cat.png' },
+    ]);
+  });
+
+  it('forwards a tool execution error in the request body (regression)', async () => {
+    // Regression test: previously ToolResult.error (an Error instance)
+    // was silently dropped, since JSON.stringify(new Error(...)) === '{}'.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"Retrying..."}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [
+        {
+          id: '1',
+          role: 'tool',
+          content: '',
+          toolResults: [
+            {
+              toolCallId: 'tc-1',
+              toolName: 'get_weather',
+              result: null,
+              error: new Error('API timeout'),
+            },
+          ],
+        },
+      ],
+    });
+
+    await done;
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body);
+    expect(body.messages[0].tool_results[0].is_error).toBe(true);
+    expect(body.messages[0].tool_results[0].error.message).toBe('API timeout');
+  });
+
+  it('forwards generation parameters in the request body', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"Hi"}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+      topP: 0.9,
+      stop: ['\n\n'],
+      presencePenalty: 0.5,
+      frequencyPenalty: 0.2,
+      seed: 42,
+      responseFormat: { type: 'json_object' },
+      toolChoice: 'required',
+    });
+
+    await done;
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body);
+    expect(body.top_p).toBe(0.9);
+    expect(body.stop).toEqual(['\n\n']);
+    expect(body.presence_penalty).toBe(0.5);
+    expect(body.frequency_penalty).toBe(0.2);
+    expect(body.seed).toBe(42);
+    expect(body.response_format).toEqual({ type: 'json_object' });
+    expect(body.tool_choice).toBe('required');
+  });
+
   it('preserves Content-Type header when auth middleware is used', async () => {
     const fetchMock = vi
       .fn()
@@ -298,6 +476,57 @@ describe('runChat', () => {
 
     await expect(done).rejects.toThrow();
     expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('does NOT retry a non-retryable 4xx even with retry enabled (regression)', async () => {
+    // Regression test for a bug where errorFromException discarded the
+    // `retryable: false` flag validateResponse attaches to non-retryable
+    // 4xx errors, causing them to be retried up to maxRetries anyway.
+    const fetchMock = vi.fn().mockResolvedValue(createErrorResponse(400));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const onError = vi.fn();
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+      retry: { maxRetries: 3, initialDelay: 1 },
+      onError,
+    });
+
+    await expect(done).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a 429 using the server-provided Retry-After delay', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(createErrorResponse(429, { 'retry-after': '0' }))
+      .mockResolvedValueOnce(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"Hi"}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const onChunk = vi.fn();
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+      retry: { maxRetries: 1, initialDelay: 1 },
+      onChunk,
+    });
+
+    const response = await done;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(response.message.content).toBe('Hi');
+    expect(onChunk).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'metadata',
+        metadata: expect.objectContaining({ event: 'retry', retryAfterMs: 0 }),
+      }),
+    );
   });
 
   it('respects external abortSignal when already aborted', async () => {
@@ -343,5 +572,134 @@ describe('runChat', () => {
     await expect(done).rejects.toThrow();
     expect(onChunk).toHaveBeenCalledTimes(2);
     expect(onError).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Non-streaming mode (stream: false)
+// ---------------------------------------------------------------------------
+
+describe('runChat — non-streaming mode', () => {
+  beforeEach(() => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'mock-uuid' });
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sends stream:false and Accept: application/json in the request', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      createJSONResponse({
+        object: 'chat.completion',
+        choices: [
+          { index: 0, message: { role: 'assistant', content: 'Hi there' }, finish_reason: 'stop' },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+      stream: false,
+    });
+
+    await done;
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers.Accept).toBe('application/json');
+    const body = JSON.parse(init.body);
+    expect(body.stream).toBe(false);
+  });
+
+  it('decodes a complete OpenAI-style JSON response into the same ChatResponse shape', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      createJSONResponse({
+        object: 'chat.completion',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: 'The answer is 42.' },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }),
+    );
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'What is the answer?' }],
+      stream: false,
+    });
+
+    const response = await done;
+    expect(response.message.content).toBe('The answer is 42.');
+    expect(response.finishReason).toBe('stop');
+    expect(response.usage).toEqual({ promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+  });
+
+  it('decodes a complete Anthropic-style JSON response with a tool call', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      createJSONResponse({
+        type: 'message',
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Let me check.' },
+          { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: 'NYC' } },
+        ],
+        stop_reason: 'tool_use',
+        usage: { input_tokens: 20, output_tokens: 10 },
+      }),
+    );
+
+    const onChunk = vi.fn();
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Weather in NYC?' }],
+      stream: false,
+      onChunk,
+    });
+
+    const response = await done;
+    expect(response.message.content).toBe('Let me check.');
+    expect(response.finishReason).toBe('tool-calls');
+    expect(onChunk).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'tool-call',
+        toolCall: expect.objectContaining({
+          id: 'toolu_1',
+          function: expect.objectContaining({ name: 'get_weather' }),
+        }),
+      }),
+    );
+  });
+
+  it('still retries a non-streaming request on a 5xx error', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(createErrorResponse(500))
+      .mockResolvedValueOnce(
+        createJSONResponse({
+          object: 'chat.completion',
+          choices: [
+            { index: 0, message: { role: 'assistant', content: 'Hi' }, finish_reason: 'stop' },
+          ],
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { done } = runChat({
+      api: 'https://api.example.com/chat',
+      messages: [{ id: '1', role: 'user', content: 'Hi' }],
+      stream: false,
+      retry: { maxRetries: 1, initialDelay: 1 },
+    });
+
+    const response = await done;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(response.message.content).toBe('Hi');
   });
 });

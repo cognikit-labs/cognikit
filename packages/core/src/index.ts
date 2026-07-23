@@ -1,7 +1,7 @@
 // @cognikit/core - Core types, streaming primitives, and utilities
 // for the CogniKit ecosystem.
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -13,6 +13,7 @@ export type {
   // Message System
   MessageRole,
   Annotation,
+  ContentPart,
   Message,
   // Tool System
   ToolParameters,
@@ -28,6 +29,7 @@ export type {
   ErrorChunk,
   FinishChunk,
   MetadataChunk,
+  ReasoningDeltaChunk,
   // Usage & Completion
   CompletionUsage,
   ChatResponse,
@@ -41,6 +43,8 @@ export type {
   StreamingState,
   ToolCallState,
 } from './types.js';
+
+export { getTextContent } from './content.js';
 
 // ---------------------------------------------------------------------------
 // Streaming

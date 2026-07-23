@@ -25,8 +25,8 @@ import type {
   FinishChunk,
   Message,
   StreamChunk,
-  ToolDefinition,
 } from '../types.js';
+import { decodeResponse } from './adapters/responses/index.js';
 import { readStreamChunks } from './chunk-decoder.js';
 import {
   DEFAULT_RETRY_CONFIG,
@@ -59,12 +59,19 @@ export interface StreamPipelineOptions extends ChatOptions {
 function buildRequestBody(options: StreamPipelineOptions): Record<string, unknown> {
   const body: Record<string, unknown> = {
     messages: options.messages.map(serializeMessage),
-    stream: true,
+    stream: options.stream ?? true,
   };
   if (options.model) body.model = options.model;
   if (options.system) body.system = options.system;
   if (options.maxTokens !== undefined) body.max_tokens = options.maxTokens;
   if (options.temperature !== undefined) body.temperature = options.temperature;
+  if (options.topP !== undefined) body.top_p = options.topP;
+  if (options.stop !== undefined) body.stop = options.stop;
+  if (options.presencePenalty !== undefined) body.presence_penalty = options.presencePenalty;
+  if (options.frequencyPenalty !== undefined) body.frequency_penalty = options.frequencyPenalty;
+  if (options.seed !== undefined) body.seed = options.seed;
+  if (options.responseFormat !== undefined) body.response_format = options.responseFormat;
+  if (options.toolChoice !== undefined) body.tool_choice = options.toolChoice;
   if (options.tools?.length) {
     body.tools = options.tools.map((t) => ({
       name: t.name,
@@ -83,14 +90,24 @@ function serializeMessage(msg: Message): Record<string, unknown> {
       tool_call_id: tr.toolCallId,
       tool_name: tr.toolName,
       result: tr.result,
+      // The model needs to know a tool call failed (and why) to have any
+      // chance of recovering — previously `tr.error` was dropped entirely,
+      // since an Error instance JSON-stringifies to `{}` by default.
+      is_error: Boolean(tr.error),
+      error: tr.error ? { message: tr.error.message, name: tr.error.name } : undefined,
     }));
   }
   if (msg.metadata) serialized.metadata = msg.metadata;
+  // Forwarded verbatim — the backend is responsible for translating this
+  // into the target provider's native reasoning/thinking block shape (e.g.
+  // Anthropic's `thinking` content blocks with their `signature` field).
+  if (msg.reasoning?.length) serialized.reasoning = msg.reasoning;
   return serialized;
 }
 
 function buildHeaders(options: StreamPipelineOptions): Record<string, string> {
-  return { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...options.headers };
+  const accept = options.stream === false ? 'application/json' : 'text/event-stream';
+  return { 'Content-Type': 'application/json', Accept: accept, ...options.headers };
 }
 
 // ---------------------------------------------------------------------------
@@ -140,6 +157,18 @@ async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<S
   const response = await fetch(api, init);
   await validateResponse(response);
 
+  if (options.stream === false) {
+    // Non-streaming: the StreamChunk contract stays uniform regardless of
+    // transport — decode the complete JSON body into the same chunk shapes
+    // a streaming response would have produced, delivered in one batch
+    // rather than incrementally.
+    const json = (await response.json()) as Record<string, unknown>;
+    for (const chunk of decodeResponse(json)) {
+      yield chunk;
+    }
+    return;
+  }
+
   if (!response.body) {
     throw new Error('Response body is empty — expected a ReadableStream');
   }
@@ -174,6 +203,12 @@ export async function* streamChat(options: StreamPipelineOptions): AsyncGenerato
 
 /**
  * Core streaming logic (extracted so dedup can delegate to it).
+ *
+ * Known limitation: on retry, this re-runs `executeRequest` (a fresh
+ * `fetch`) from scratch rather than resuming a dropped connection from
+ * where it left off — there's no standardized resume-cursor/replay
+ * contract across providers today. See the README's "Known Limitations"
+ * section.
  */
 async function* streamCore(
   options: StreamPipelineOptions,
@@ -219,7 +254,7 @@ async function* streamCore(
         }
       }
 
-      const retryable = errorFromException(err) as RetryableError & { retryable?: boolean };
+      const retryable = errorFromException(err);
 
       if (
         attempt < maxRetries &&
@@ -230,6 +265,7 @@ async function* streamCore(
         const delay = calculateBackoff(
           attempt,
           retryConfig as Required<Omit<RetryConfig, 'retryOn'>>,
+          retryable.retryAfterMs,
         );
 
         yield {
@@ -239,6 +275,7 @@ async function* streamCore(
             attempt: attempt + 1,
             maxRetries,
             delay,
+            retryAfterMs: retryable.retryAfterMs,
             error: err instanceof Error ? err.message : String(err),
           },
         };
@@ -266,19 +303,21 @@ async function* streamCore(
 // Public API: runChat (push-based)
 // ---------------------------------------------------------------------------
 
-export interface RunChatOptions {
-  api: string;
-  model?: string;
-  messages: Message[];
-  tools?: ToolDefinition[];
-  system?: string;
-  maxTokens?: number;
-  temperature?: number;
-  headers?: Record<string, string>;
-  retry?: RetryConfig | false;
-  middleware?: StreamMiddleware[];
-  dedupCache?: ReturnType<typeof import('../dedup.js').createDedupCache>;
-  abortSignal?: AbortSignal;
+/**
+ * Known limitation: `runChat()` accumulates `text-delta` chunks into a
+ * single `content` string regardless of their `index` (see
+ * `TextDeltaChunk.index` in types.ts). This is correct and sufficient for
+ * the common single-completion case, but if a request produces multiple
+ * completion choices/candidates (e.g. OpenAI's `n` parameter), text from
+ * different candidates will interleave into one garbled string.
+ *
+ * `runChat()` is a single-response, non-framework convenience API — it is
+ * not intended for `n > 1`. Consumers who need multiple candidates should
+ * use `streamChat()` directly and group its raw, `index`-tagged chunks
+ * themselves. The same limitation applies to `chatMachine`'s `streamBuffer`
+ * (see state/chat-machine.ts).
+ */
+export interface RunChatOptions extends StreamPipelineOptions {
   onChunk?: (chunk: StreamChunk) => void;
   onFinish?: (response: ChatResponse) => void;
   onError?: (error: Error) => void;
@@ -300,28 +339,25 @@ export function runChat(options: RunChatOptions): {
   let finishReason: FinishChunk['finishReason'] = 'stop';
   let usage: CompletionUsage | undefined;
   let errorMessage: string | undefined;
+  let reasoningText = '';
+  const reasoning: Array<{ text: string; signature?: string }> = [];
 
   const done = (async () => {
     try {
-      for await (const chunk of streamChat({
-        api: options.api,
-        model: options.model,
-        messages: options.messages,
-        tools: options.tools,
-        system: options.system,
-        maxTokens: options.maxTokens,
-        temperature: options.temperature,
-        headers: options.headers,
-        abortSignal: controller.signal,
-        retry: options.retry,
-        middleware: options.middleware,
-        dedupCache: options.dedupCache,
-      })) {
+      for await (const chunk of streamChat({ ...options, abortSignal: controller.signal })) {
         if (chunk.type === 'error') {
           errorMessage = chunk.error;
         }
         if (chunk.type === 'text-delta') {
           content += chunk.textDelta;
+        }
+        if (chunk.type === 'reasoning-delta') {
+          if (chunk.signature) {
+            reasoning.push({ text: reasoningText, signature: chunk.signature });
+            reasoningText = '';
+          } else {
+            reasoningText += chunk.textDelta;
+          }
         }
         if (chunk.type === 'finish') {
           finishReason = chunk.finishReason;
@@ -334,12 +370,20 @@ export function runChat(options: RunChatOptions): {
         throw new Error(errorMessage);
       }
 
+      // A reasoning block without a trailing signature (e.g. OpenAI/DeepSeek
+      // style reasoning_content, which has no signature concept) — flush
+      // whatever text accumulated so it isn't silently dropped.
+      if (reasoningText) {
+        reasoning.push({ text: reasoningText });
+      }
+
       const response: ChatResponse = {
         id: crypto.randomUUID(),
         message: {
           id: crypto.randomUUID(),
           role: 'assistant',
           content,
+          reasoning: reasoning.length ? reasoning : undefined,
         },
         finishReason,
         usage,

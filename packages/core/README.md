@@ -1,6 +1,6 @@
 # @cognikit/core
 
-**Framework-agnostic runtime for AI streaming.** Types, streaming pipeline, state machines, and utilities — everything you need to talk to LLM APIs from any JavaScript environment.
+**Framework-agnostic runtime for AI streaming.** Types, streaming pipeline, state machines, and utilities - everything you need to talk to LLM APIs from any JavaScript environment.
 
 ```bash
 npm install @cognikit/core
@@ -12,14 +12,17 @@ pnpm add @cognikit/core
 
 ## Features
 
-- **Typed streaming protocol** — 7-way discriminated union (`StreamChunk`) for text, tool calls, results, errors, and metadata
-- **SSE parser** — Incremental, handles partial chunks, CR/LF/CRLF, comments, and missing terminators
-- **Streaming pipeline** — Full request lifecycle: fetch → parse → retry → middleware → dedup
-- **Automatic retry** — Exponential backoff with full jitter, configurable predicates
-- **Middleware system** — Intercept and transform requests, chunks, and errors
-- **Request deduplication** — In-flight caching prevents duplicate API calls
-- **State machines** — XState v5 machines for chat and stream lifecycles
-- **Zero UI dependencies** — Runs in Node.js, Deno, Cloudflare Workers, browsers, anywhere
+- **Typed streaming protocol** - discriminated union (`StreamChunk`) for text, reasoning, tool calls, results, errors, and metadata
+- **Multi-provider auto-detection** - OpenAI, Anthropic (including extended thinking), and Gemini wire formats decoded automatically, including parallel tool calls and multiple completion choices/candidates, plus a simpler CogniKit-native format for custom backends (see [Connecting Your Own Backend](#connecting-your-own-backend))
+- **Multi-modal content** - `Message.content` accepts plain text or an array of text/image/file parts
+- **Non-streaming mode** - set `stream: false` for a plain JSON response, decoded into the same `StreamChunk` shapes as a streaming one
+- **SSE parser** - Incremental, handles partial chunks (including split multi-byte UTF-8 characters), CR/LF/CRLF, comments, and missing terminators
+- **Streaming pipeline** - Full request lifecycle: fetch → parse → retry → middleware → dedup
+- **Automatic retry** - Exponential backoff with full jitter, `Retry-After` header support, configurable predicates
+- **Middleware system** - Intercept and transform requests, chunks, and errors
+- **Request deduplication** - In-flight caching prevents duplicate API calls
+- **State machines** - XState v5 machines for chat and stream lifecycles
+- **Zero UI dependencies** - Runs in Node.js, Deno, Cloudflare Workers, browsers, anywhere
 
 ---
 
@@ -63,6 +66,21 @@ const messages: Message[] = [
 ];
 ```
 
+`content` can also be an array of multi-modal parts instead of a plain string:
+
+```ts
+const message: Message = {
+  id: '5',
+  role: 'user',
+  content: [
+    { type: 'text', text: 'What is in this image?' },
+    { type: 'image', url: 'https://example.com/cat.png' },
+  ],
+};
+```
+
+Use `getTextContent(message)` to extract just the text regardless of which form `content` is in.
+
 ### Stream Chunks
 
 Every chunk is a member of the `StreamChunk` discriminated union. Switch on `type` for full exhaustiveness:
@@ -85,7 +103,7 @@ function handleChunk(chunk: StreamChunk) {
 
 ### Streaming Pipeline
 
-`runChat` is the primary API — execution starts immediately and callbacks handle the stream:
+`runChat` is the primary API - execution starts immediately and callbacks handle the stream:
 
 ```ts
 import { runChat, authMiddleware, debugMiddleware, createDedupCache } from '@cognikit/core';
@@ -176,6 +194,32 @@ runChat({
 });
 ```
 
+### Generation Parameters
+
+```ts
+runChat({
+  api: '/api/chat',
+  messages,
+  topP: 0.9,
+  stop: ['\n\n'],
+  presencePenalty: 0.5,
+  frequencyPenalty: 0.2,
+  seed: 42,
+  responseFormat: { type: 'json_object' }, // or { type: 'json_schema', schema }
+  toolChoice: 'required', // 'auto' | 'none' | 'required' | { type: 'function', name }
+  onChunk(chunk) { /* ... */ },
+});
+```
+
+### Non-Streaming Mode
+
+Set `stream: false` to get a plain JSON response instead of SSE - `runChat`/`streamChat` yield the exact same `StreamChunk` shapes either way, just delivered in one batch instead of incrementally:
+
+```ts
+const { done } = runChat({ api: '/api/chat', messages, stream: false });
+const response = await done; // same ChatResponse shape as streaming
+```
+
 ### Request Deduplication
 
 Prevent duplicate API calls when two parts of your app send identical requests simultaneously:
@@ -215,6 +259,85 @@ actor.send({ type: 'DONE' });
 
 ---
 
+## Connecting Your Own Backend
+
+`@cognikit/core` never calls a provider directly - `runChat`/`streamChat` always send one fixed request shape to whatever `api` URL you configure, and your backend decides what to do with it. This section documents that contract for anyone building a custom or proxy backend rather than pointing straight at a named provider.
+
+### The outgoing request
+
+Every request is a `POST` with this JSON body (fields are only present when set):
+
+```json
+{
+  "messages": [
+    { "role": "user", "content": "Hello" },
+    { "role": "assistant", "content": "", "tool_calls": [ /* ToolCall[] */ ] },
+    {
+      "role": "tool",
+      "content": "",
+      "tool_results": [
+        { "tool_call_id": "call_1", "tool_name": "get_weather", "result": "72°F", "is_error": false }
+      ]
+    }
+  ],
+  "stream": true,
+  "model": "gpt-4o",
+  "system": "You are a helpful assistant.",
+  "max_tokens": 1000,
+  "temperature": 0.7,
+  "top_p": 0.9,
+  "stop": ["\n\n"],
+  "presence_penalty": 0.5,
+  "frequency_penalty": 0.2,
+  "seed": 42,
+  "response_format": { "type": "json_object" },
+  "tool_choice": "auto",
+  "tools": [{ "name": "get_weather", "description": "...", "parameters": { "type": "object" } }]
+}
+```
+
+This already matches OpenAI's Chat Completions request shape (that's why the Quick Start example above can point straight at `api.openai.com`) - but your backend is free to translate this body into any upstream API's shape, or none at all. `@cognikit/core` doesn't know or care what's behind `api`.
+
+Each message can also carry `metadata` (forwarded verbatim) and `reasoning` (an assistant message's prior `[{text, signature?}]` extended-thinking blocks, forwarded verbatim so your backend can replay them to Anthropic exactly as required for multi-turn tool use with extended thinking).
+
+### The response: auto-detected, 4 formats
+
+`readStreamChunks()` (streaming) and the internal non-streaming decoder try each registered adapter in order and use the first one that recognizes the payload: **OpenAI → Anthropic → Gemini → CogniKit-native**. Your backend has two options:
+
+- **Relay a real provider's response untouched** (proxy pattern) - stream back exactly what OpenAI/Anthropic/Gemini sent, byte for byte; it's auto-detected with zero client-side configuration.
+- **Emit CogniKit's own native format** - simpler than any provider's actual wire format, since it's just `StreamChunk` serialized directly, with no translation layer to write or maintain server-side.
+
+#### Native streaming format
+
+Each SSE event's `data:` is one JSON-encoded `StreamChunk` - literally `data: ${JSON.stringify(chunk)}\n\n`:
+
+```
+data: {"type":"text-delta","textDelta":"Hel"}
+
+data: {"type":"text-delta","textDelta":"lo!"}
+
+data: {"type":"finish","finishReason":"stop","usage":{"totalTokens":12}}
+
+```
+
+Recognized `type` values are `StreamChunk`'s own discriminants: `text-delta`, `tool-call-delta`, `tool-call`, `tool-result`, `error`, `finish`, `metadata`, `reasoning-delta`. An unrecognized `type` is silently ignored rather than treated as an error, so older client versions stay forward-compatible if your backend starts sending new chunk types. You can decode this format directly with the exported `decodeCogniKitChunk(event)` (alongside `decodeOpenAIChunk`, `decodeAnthropicChunk`, `decodeGeminiChunk` - see [Chunk Decoder](#chunk-decoder)).
+
+#### Native non-streaming format (`stream: false`)
+
+A single JSON body:
+
+```json
+{
+  "message": { "content": "Hello!", "toolCalls": [] },
+  "finishReason": "stop",
+  "usage": { "totalTokens": 12 }
+}
+```
+
+This response-side shape isn't exposed as a standalone exported function today - it's decoded internally by `runChat`/`streamChat` when `stream: false` (see [Non-Streaming Mode](#non-streaming-mode)).
+
+---
+
 ## Low-Level APIs
 
 ### SSE Parser
@@ -238,7 +361,7 @@ Map SSE events to typed `StreamChunk` objects:
 import { readStreamChunks, collectStreamChunks } from '@cognikit/core';
 
 for await (const chunk of readStreamChunks(response.body!)) {
-  // typed StreamChunk — switch on chunk.type
+  // typed StreamChunk - switch on chunk.type
 }
 
 const allChunks = await collectStreamChunks(response.body!);
@@ -252,11 +375,13 @@ const allChunks = await collectStreamChunks(response.body!);
 
 | Export | Description |
 |--------|-------------|
-| `Message` | Conversation message (id, role, content, toolCalls, toolResults) |
+| `Message` | Conversation message (id, role, content, toolCalls, toolResults, reasoning) |
+| `ContentPart` | A multi-modal `content` part: `text`, `image`, or `file` |
+| `getTextContent(message)` | Extract just the text from `content`, whether it's a string or `ContentPart[]` |
 | `ToolCall` | Model-requested function invocation |
-| `ToolResult` | Result of a tool execution |
-| `StreamChunk` | 7-way discriminated union of all stream event types |
-| `ChatOptions` | Configuration for streaming chat requests |
+| `ToolResult` | Result of a tool execution (including `error`, forwarded to the model on failure) |
+| `StreamChunk` | Discriminated union of all stream event types, including `reasoning-delta` |
+| `ChatOptions` | Configuration for chat requests (generation params, `stream`, etc.) |
 | `Provider` | Protocol-agnostic API endpoint config |
 | `ChatResponse` | Final result of a completed chat request |
 
@@ -302,6 +427,12 @@ const allChunks = await collectStreamChunks(response.body!);
 | `streamMachine` | XState v5 machine for raw streaming lifecycle |
 
 ---
+
+## Known Limitations
+
+- **Retries restart the whole request, not just the missing tail.** If a connection drops mid-stream, the retry loop re-runs `fetch` from scratch rather than resuming from where the previous attempt left off - there's no standardized resume-cursor/replay contract across OpenAI/Anthropic/Gemini today, and none of them honor SSE's own `Last-Event-Id` reconnection mechanism. If your use case needs this, de-duplicate already-received text on your end (e.g. by tracking `chunk.index` and appended length) before appending further deltas from a retried attempt.
+- **`runChat()` and `chatMachine` aren't safe for multiple completion choices (`n > 1`).** Both accumulate `text-delta` chunks into one buffer regardless of `chunk.index`, so text from different candidates will interleave. Use `streamChat()` directly and group its `index`-tagged chunks yourself if you need multiple candidates.
+- **`defaultDedupKey` doesn't account for `tools` or `maxTokens`.** Two concurrent requests differing only in those fields will incorrectly dedupe to the same in-flight stream.
 
 ## Requirements
 

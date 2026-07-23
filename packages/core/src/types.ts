@@ -33,16 +33,34 @@ export interface Annotation {
 }
 
 /**
+ * A single piece of multi-modal message content.
+ *
+ * `url` and `data` (a base64-encoded string) are mutually exclusive ways to
+ * supply the underlying bytes for `image`/`file` parts — providers vary in
+ * which they accept; your backend is responsible for translating to
+ * whichever the target provider expects.
+ *
+ * This covers *input* content only. Streamed *generated* multi-modal
+ * output (e.g. image-generation chunks) would need its own `StreamChunk`
+ * variants and is not yet supported — see ROADMAP.md.
+ */
+export type ContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; url?: string; data?: string; mimeType?: string }
+  | { type: 'file'; url?: string; data?: string; mimeType?: string; filename?: string };
+
+/**
  * A single conversation message.
  *
  * Messages are the core data structure flowing through the entire library.
- * They can carry text content, tool calls (model → tools), tool results
- * (tools → model), and annotations for citations or warnings.
+ * They can carry text or multi-modal content, tool calls (model → tools),
+ * tool results (tools → model), and annotations for citations or warnings.
  */
 export interface Message {
   id: ID;
   role: MessageRole;
-  content: string;
+  /** Plain text, or an ordered list of multi-modal content parts. */
+  content: string | ContentPart[];
   createdAt?: Date;
   /** Tool calls the model requested in this message (assistant messages only). */
   toolCalls?: ToolCall[];
@@ -52,6 +70,13 @@ export interface Message {
   annotations?: Annotation[];
   /** Opaque metadata bag — use for custom fields without breaking the type. */
   metadata?: Record<string, unknown>;
+  /**
+   * Reasoning/thinking blocks produced by the model for this message, if
+   * the provider supports extended thinking. Preserve and re-send verbatim
+   * (including `signature`) on subsequent turns — Anthropic requires this
+   * for tool-use continuation with extended thinking enabled.
+   */
+  reasoning?: Array<{ text: string; signature?: string }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -135,13 +160,20 @@ export type StreamChunk =
   | ToolResultChunk
   | ErrorChunk
   | FinishChunk
-  | MetadataChunk;
+  | MetadataChunk
+  | ReasoningDeltaChunk;
 
 /** A piece of generated text content. */
 export interface TextDeltaChunk {
   type: 'text-delta';
   /** Incremental text — concatenate with previous deltas to build the message. */
   textDelta: string;
+  /**
+   * Which completion choice/candidate this chunk belongs to, for providers
+   * that can stream more than one (e.g. OpenAI's `n` parameter, Gemini's
+   * multiple candidates). Absent or `0` for the common single-choice case.
+   */
+  index?: number;
 }
 
 /** An incremental chunk of tool call argument JSON. */
@@ -150,12 +182,26 @@ export interface ToolCallDeltaChunk {
   toolCallId: ID;
   /** Partial JSON string — concatenate with previous deltas for the full arguments. */
   delta: string;
+  /**
+   * The provider's own raw correlation key for this call slot (e.g. OpenAI's
+   * `tool_calls[].index`, Anthropic's content block `index`) — used
+   * internally to resolve `toolCallId` across chunks that only carry an
+   * index, not the real id. Exposed for debugging; consumers should key off
+   * `toolCallId`, not this field.
+   */
+  providerIndex?: string;
+  /** Which completion choice/candidate this chunk belongs to. See `TextDeltaChunk.index`. */
+  index?: number;
 }
 
 /** A complete tool call issued by the model. */
 export interface ToolCallChunk {
   type: 'tool-call';
   toolCall: ToolCall;
+  /** See `ToolCallDeltaChunk.providerIndex`. */
+  providerIndex?: string;
+  /** Which completion choice/candidate this chunk belongs to. See `TextDeltaChunk.index`. */
+  index?: number;
 }
 
 /** The result of a tool execution, sent back to the model or displayed. */
@@ -180,12 +226,35 @@ export interface FinishChunk {
   finishReason: 'stop' | 'length' | 'tool-calls' | 'error' | 'content-filter';
   /** Usage statistics for the request (if provided by the API). */
   usage?: CompletionUsage;
+  /** Which completion choice/candidate finished. See `TextDeltaChunk.index`. */
+  index?: number;
 }
 
 /** Arbitrary metadata emitted during the stream. */
 export interface MetadataChunk {
   type: 'metadata';
   metadata: Record<string, unknown>;
+}
+
+/**
+ * A piece of the model's reasoning/thinking trace (Anthropic's extended
+ * thinking, OpenAI/DeepSeek-style `reasoning_content`), distinct from the
+ * final answer text.
+ */
+export interface ReasoningDeltaChunk {
+  type: 'reasoning-delta';
+  /** Incremental reasoning text — concatenate with previous deltas. */
+  textDelta: string;
+  /**
+   * Present only on the final delta of a reasoning block (Anthropic's
+   * `signature_delta`). Must be preserved and replayed verbatim on the
+   * corresponding `Message.reasoning` entry if this block is sent back to
+   * the model on a later turn — Anthropic requires it for tool-use
+   * continuation with extended thinking enabled.
+   */
+  signature?: string;
+  /** Which completion choice/candidate this chunk belongs to. See `TextDeltaChunk.index`. */
+  index?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +319,30 @@ export interface ChatOptions {
   maxTokens?: number;
   /** Sampling temperature (0-2). Lower = more deterministic. */
   temperature?: number;
+  /** Nucleus sampling — consider tokens comprising the top P probability mass. */
+  topP?: number;
+  /** One or more sequences where generation should stop. */
+  stop?: string | string[];
+  /** Penalize tokens that have already appeared, encouraging new topics. */
+  presencePenalty?: number;
+  /** Penalize tokens by how often they've already appeared, discouraging repetition. */
+  frequencyPenalty?: number;
+  /** Seed for (best-effort) deterministic sampling. */
+  seed?: number;
+  /** Constrain the response format — plain text, JSON object, or a JSON Schema. */
+  responseFormat?:
+    | { type: 'text' }
+    | { type: 'json_object' }
+    | { type: 'json_schema'; schema: unknown };
+  /** Control whether/which tool the model must call. */
+  toolChoice?: 'auto' | 'none' | 'required' | { type: 'function'; name: string };
+  /**
+   * Request a streaming (default) or plain, non-streaming response.
+   * `streamChat()`/`runChat()` always yield/return the same `StreamChunk`
+   * shapes either way — a non-streaming response is decoded into the same
+   * chunks in one batch rather than incrementally.
+   */
+  stream?: boolean;
   /** Custom HTTP headers for this specific request. */
   headers?: Record<string, string>;
   /** AbortSignal for cancelling an in-flight request. */

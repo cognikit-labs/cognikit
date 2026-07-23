@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Candidate A response."}]},"finishReason":null,"index":0,"safetyRatings":[]},{"content":{"role":"model","parts":[{"text":"Candidate B response."}]},"finishReason":null,"index":1,"safetyRatings":[]}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":0,"safetyRatings":[]},{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":1,"safetyRatings":[]}],"usageMetadata":{"promptTokenCount":15,"candidatesTokenCount":12,"totalTokenCount":27}}
+

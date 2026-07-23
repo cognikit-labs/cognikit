@@ -47,6 +47,17 @@ async function collectEvents(stream: ReadableStream<Uint8Array>): Promise<SSEEve
   return events;
 }
 
+/** Split raw bytes into exactly two chunks at a specific byte offset. */
+function twoChunkStream(bytes: Uint8Array, splitAt: number): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.subarray(0, splitAt));
+      controller.enqueue(bytes.subarray(splitAt));
+      controller.close();
+    },
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Basic event parsing
 // ---------------------------------------------------------------------------
@@ -136,6 +147,47 @@ describe('parseSSEStream — partial lines across chunks', () => {
   it('handles CRLF line endings', async () => {
     const stream = stringToStream('data: hello\r\n\r\n');
     const events = await collectEvents(stream);
+
+    expect(events).toHaveLength(1);
+    expect(events[0].data).toBe('hello');
+  });
+
+  it('reassembles a multi-byte UTF-8 character split across chunks (regression)', async () => {
+    // "café" — é is a 2-byte UTF-8 sequence (0xC3 0xA9). Splitting between
+    // those two bytes previously corrupted it into replacement characters,
+    // because a fresh TextDecoder was created per chunk instead of one
+    // persistent streaming decoder buffering incomplete sequences.
+    const payload = 'data: café\n\n';
+    const bytes = new TextEncoder().encode(payload);
+    const cafeIndex = payload.indexOf('café');
+    const splitAt = new TextEncoder().encode(payload.slice(0, cafeIndex + 3)).length + 1; // mid-é
+    const events = await collectEvents(twoChunkStream(bytes, splitAt));
+
+    expect(events).toHaveLength(1);
+    expect(events[0].data).toBe('café');
+  });
+
+  it('reassembles a named event whose event: and data: lines are split across chunks (regression)', async () => {
+    // Previously, if a chunk boundary landed exactly after the newline
+    // ending the `event:` line, the parser would prematurely dispatch an
+    // incomplete event (event type set, no data yet), then dispatch a
+    // second, wrongly-attributed event for the data line — silently
+    // splitting one real event into two broken ones.
+    const input = 'event: content_block_start\ndata: {"foo":"bar"}\n\n';
+    const bytes = new TextEncoder().encode(input);
+    const splitAt = input.indexOf('\n') + 1; // right after "event: content_block_start\n"
+    const events = await collectEvents(twoChunkStream(bytes, splitAt));
+
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe('content_block_start');
+    expect(events[0].data).toBe('{"foo":"bar"}');
+  });
+
+  it('reassembles a data field split exactly at its terminating newline', async () => {
+    const input = 'data: hello\n\n';
+    const bytes = new TextEncoder().encode(input);
+    const splitAt = input.indexOf('\n') + 1; // right after "data: hello\n"
+    const events = await collectEvents(twoChunkStream(bytes, splitAt));
 
     expect(events).toHaveLength(1);
     expect(events[0].data).toBe('hello');

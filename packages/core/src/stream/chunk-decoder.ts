@@ -16,6 +16,38 @@ import { decodeChunk } from './adapters/index.js';
 import { parseSSEStream } from './sse-parser.js';
 
 /**
+ * Some providers only send a tool call's real `id` on the first chunk of
+ * that call; subsequent argument-delta chunks carry only a provider-local
+ * correlation key (`providerIndex` — e.g. OpenAI's `tool_calls[].index`,
+ * Anthropic's content block `index`). Adapters are stateless, per-event
+ * functions shared across all concurrent streams, so this resolution can't
+ * live inside them — a module-level map would leak correlation state
+ * across unrelated simultaneous chats.
+ *
+ * This resolver is instantiated once per `readStreamChunks()` call (i.e.
+ * once per HTTP response stream, matching `ParserState`'s per-stream
+ * lifetime in `sse-parser.ts`) and rewrites `tool-call-delta` chunks to use
+ * the real id captured from the corresponding `tool-call` chunk.
+ */
+function createToolCallIdResolver(): (chunks: StreamChunk[]) => StreamChunk[] {
+  const idByProviderIndex = new Map<string, string>();
+
+  return (chunks) =>
+    chunks.map((chunk) => {
+      if (chunk.type === 'tool-call' && chunk.providerIndex) {
+        idByProviderIndex.set(chunk.providerIndex, chunk.toolCall.id);
+      }
+      if (chunk.type === 'tool-call-delta' && chunk.providerIndex) {
+        const resolvedId = idByProviderIndex.get(chunk.providerIndex);
+        if (resolvedId && resolvedId !== chunk.toolCallId) {
+          return { ...chunk, toolCallId: resolvedId };
+        }
+      }
+      return chunk;
+    });
+}
+
+/**
  * Read and decode a streaming response into typed StreamChunk objects.
  *
  * This is the high-level API for consuming CogniKit streaming responses.
@@ -49,8 +81,11 @@ export async function* readStreamChunks(
   stream: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
 ): AsyncGenerator<StreamChunk> {
+  const resolveToolCallIds = createToolCallIdResolver();
   for await (const event of parseSSEStream(stream, signal)) {
-    yield decodeChunk(event);
+    for (const chunk of resolveToolCallIds(decodeChunk(event))) {
+      yield chunk;
+    }
   }
 }
 

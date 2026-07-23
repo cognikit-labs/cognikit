@@ -99,6 +99,19 @@ describe('readStreamChunks', () => {
     expect(d1.delta + d2.delta).toBe('{"city":"Paris"}');
   });
 
+  it('decodes reasoning-delta chunks', async () => {
+    const stream = chunksToStream([
+      'data: {"type":"reasoning-delta","textDelta":"Thinking..."}',
+      'data: {"type":"reasoning-delta","textDelta":"","signature":"sig-1"}',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0].type).toBe('reasoning-delta');
+    expect((chunks[0] as { textDelta: string }).textDelta).toBe('Thinking...');
+    expect((chunks[1] as { signature?: string }).signature).toBe('sig-1');
+  });
+
   it('decodes metadata chunks', async () => {
     const stream = chunksToStream([
       'data: {"type":"metadata","metadata":{"model":"gpt-4o","provider":"openai"}}',
@@ -174,14 +187,15 @@ describe('readStreamChunks — error handling', () => {
     expect(error.code).toBe('UNKNOWN_FORMAT');
   });
 
-  it('yields error chunk for unknown type', async () => {
+  it('silently ignores an unrecognized-but-well-formed type (forward-compatible)', async () => {
+    // A well-formed CogniKit envelope (has a string `type`) with a type this
+    // build doesn't know about is treated as "recognized protocol, nothing
+    // to emit" rather than an error — so older clients don't break when the
+    // server starts sending a new event type.
     const stream = chunksToStream(['data: {"type":"unknown-event-kind","payload":{}}']);
     const chunks = await collectStreamChunks(stream);
 
-    expect(chunks).toHaveLength(1);
-    const error = chunks[0] as ErrorChunk;
-    expect(error.type).toBe('error');
-    expect(error.code).toBe('UNKNOWN_FORMAT');
+    expect(chunks).toHaveLength(0);
   });
 
   it('continues after an error (does not crash the stream)', async () => {
@@ -257,5 +271,63 @@ describe('readStreamChunks — OpenAI format', () => {
     expect(chunks[1].type).toBe('text-delta');
     expect((chunks[1] as TextDeltaChunk).textDelta).toBe('Hi');
     expect(chunks[2].type).toBe('finish');
+  });
+
+  it('decodes multiple parallel tool calls from a single OpenAI event', async () => {
+    const stream = chunksToStream([
+      'data: {"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[' +
+        '{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":""}},' +
+        '{"index":1,"id":"call_2","type":"function","function":{"name":"get_time","arguments":""}}' +
+        ']}}]}',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+
+    expect(chunks).toHaveLength(2);
+    expect((chunks[0] as ToolCallChunk).toolCall.id).toBe('call_1');
+    expect((chunks[1] as ToolCallChunk).toolCall.id).toBe('call_2');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tool call ID correlation across chunks (createToolCallIdResolver)
+// ---------------------------------------------------------------------------
+
+describe('readStreamChunks — tool call ID correlation', () => {
+  it('rewrites Anthropic tool-call-delta toolCallId to match the tool-call id', async () => {
+    // End-to-end proof of the fix: content_block_start's tool-call carries
+    // the real id ("toolu_1"); content_block_delta's tool-call-delta only
+    // carries the block index ("2") until the resolver rewrites it.
+    const stream = chunksToStream([
+      'event: content_block_start\n' +
+        'data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}}',
+      'event: content_block_delta\n' +
+        'data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\":\\"NYC\\"}"}}',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+
+    const toolCall = chunks.find((c) => c.type === 'tool-call') as ToolCallChunk;
+    const toolCallDelta = chunks.find((c) => c.type === 'tool-call-delta') as ToolCallDeltaChunk;
+    expect(toolCall.toolCall.id).toBe('toolu_1');
+    expect(toolCallDelta.toolCallId).toBe('toolu_1');
+  });
+
+  it('correlates two concurrent Anthropic tool calls independently', async () => {
+    const stream = chunksToStream([
+      'event: content_block_start\n' +
+        'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_A","name":"a","input":{}}}',
+      'event: content_block_start\n' +
+        'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_B","name":"b","input":{}}}',
+      'event: content_block_delta\n' +
+        'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"b-args"}}',
+      'event: content_block_delta\n' +
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"a-args"}}',
+    ]);
+    const chunks = await collectStreamChunks(stream);
+    const deltas = chunks.filter((c) => c.type === 'tool-call-delta') as ToolCallDeltaChunk[];
+
+    expect(deltas[0].toolCallId).toBe('toolu_B');
+    expect(deltas[0].delta).toBe('b-args');
+    expect(deltas[1].toolCallId).toBe('toolu_A');
+    expect(deltas[1].delta).toBe('a-args');
   });
 });

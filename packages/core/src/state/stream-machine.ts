@@ -3,6 +3,11 @@
  *
  * A lightweight machine tracking the raw streaming connection lifecycle:
  * idle → connecting → streaming → done | error | aborted.
+ *
+ * Same intent as `chatMachine` (see `./chat-machine.ts`): a state store for
+ * framework bindings that need lifecycle state, driven by dispatching events
+ * while iterating `streamChat()`. It does not replace or synchronize with
+ * `runChat()`'s internal, non-framework accumulation.
  */
 
 import { assign, createMachine } from 'xstate';

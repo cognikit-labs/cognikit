@@ -133,6 +133,9 @@ describe('StreamChunk (discriminated union)', () => {
       case 'metadata':
         expect(chunk.metadata).toBeDefined();
         break;
+      case 'reasoning-delta':
+        expect(chunk.textDelta).toBeDefined();
+        break;
       default: {
         // Exhaustiveness check — if we add a new chunk type,
         // TypeScript will error here.

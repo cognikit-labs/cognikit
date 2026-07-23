@@ -46,6 +46,15 @@ interface ParserState {
   lastEventId?: string;
   /** Remaining partial line from the previous chunk. */
   partialLine: string;
+  /**
+   * A single decoder reused across every chunk in this stream, run in
+   * streaming mode. A multi-byte UTF-8 character (e.g. an accented letter,
+   * emoji, or CJK character) can be split across a network read boundary —
+   * decoding each chunk with a fresh `TextDecoder` would corrupt that
+   * character into replacement bytes instead of buffering the incomplete
+   * sequence until the rest arrives.
+   */
+  decoder: TextDecoder;
 }
 
 /**
@@ -56,6 +65,7 @@ function createParserState(): ParserState {
     dataBuffer: [],
     eventType: '',
     partialLine: '',
+    decoder: new TextDecoder(),
   };
 }
 
@@ -136,19 +146,21 @@ function parseFieldLine(line: string, state: ParserState): void {
 }
 
 /**
- * Process a chunk of raw bytes, yielding any completed SSE events.
+ * Process a chunk of already-decoded text, yielding any completed SSE events.
  *
  * This function handles the core complexity of SSE parsing:
- * 1. Splitting bytes into lines (respecting CR, LF, and CRLF line endings)
+ * 1. Splitting the text into lines (respecting CR, LF, and CRLF line endings)
  * 2. Reassembling partial lines that span chunk boundaries
  * 3. Dispatching events when an empty line is encountered
  *
- * @param chunk - Raw bytes from the stream
+ * Shared by `processChunk` (incremental chunks) and the final flush
+ * (leftover bytes the decoder was buffering when the stream ended).
+ *
+ * @param text - Decoded text for this slice of the stream
  * @param state - Mutable parser state (carried across chunks)
  * @yields Completed SSE events
  */
-function* processChunk(chunk: Uint8Array, state: ParserState): Generator<SSEEvent> {
-  const text = new TextDecoder().decode(chunk);
+function* processText(text: string, state: ParserState): Generator<SSEEvent> {
   const lines = text.split('\n');
 
   for (let i = 0; i < lines.length; i++) {
@@ -165,6 +177,25 @@ function* processChunk(chunk: Uint8Array, state: ParserState): Generator<SSEEven
       line = line.slice(0, -1);
     }
 
+    // The last segment produced by `text.split('\n')` is always pending,
+    // whether or not this chunk happened to end with a newline:
+    // - If it doesn't end with '\n', this segment is an obviously partial
+    //   line (more characters for it may arrive in the next chunk).
+    // - If it DOES end with '\n', this segment is always the empty string
+    //   — but we still can't treat that as a genuine blank-line event
+    //   separator yet, because we don't yet know whether the *next* byte
+    //   continues this now-empty line with real content or is itself a
+    //   '\n' (which would make this a true blank line). Dispatching here
+    //   unconditionally previously caused a multi-field event (like
+    //   Anthropic's `event:`+`data:` pair) to be split into two separate,
+    //   wrongly-attributed events whenever a chunk boundary happened to
+    //   land exactly on the newline between two of its fields.
+    const isLastLine = i === lines.length - 1;
+    if (isLastLine) {
+      state.partialLine = line;
+      continue;
+    }
+
     // Empty line → dispatch event
     if (line === '') {
       const event = dispatchEvent(state);
@@ -179,30 +210,39 @@ function* processChunk(chunk: Uint8Array, state: ParserState): Generator<SSEEven
       continue;
     }
 
-    // Last line in the chunk might be partial (not terminated by \n)
-    // We detect this by checking if we're on the last element and
-    // the original text didn't end with \n
-    const isLastLine = i === lines.length - 1;
-    const textEndsWithNewline = text.endsWith('\n');
-
-    if (isLastLine && !textEndsWithNewline) {
-      // Save this line — it will be prepended to the next chunk
-      state.partialLine = line;
-      continue;
-    }
-
     // Parse the field line
     parseFieldLine(line, state);
   }
 }
 
 /**
+ * Decode a chunk of raw bytes (in streaming mode, via the persisted
+ * per-stream decoder) and process the resulting text.
+ *
+ * @param chunk - Raw bytes from the stream
+ * @param state - Mutable parser state (carried across chunks)
+ * @yields Completed SSE events
+ */
+function* processChunk(chunk: Uint8Array, state: ParserState): Generator<SSEEvent> {
+  const text = state.decoder.decode(chunk, { stream: true });
+  yield* processText(text, state);
+}
+
+/**
  * Flush any remaining partial data after the stream ends.
  *
- * This handles the case where the last event is not terminated
- * by a blank line (some servers omit the final blank line).
+ * This handles two cases:
+ * 1. The decoder was buffering an incomplete multi-byte UTF-8 sequence
+ *    when the stream ended (a genuine truncation, not a chunk-boundary
+ *    artifact) — flushing it now decodes whatever bytes remain.
+ * 2. The last event is not terminated by a blank line (some servers omit
+ *    the final blank line).
  */
 function* flushRemaining(state: ParserState): Generator<SSEEvent> {
+  const finalText = state.decoder.decode();
+  if (finalText) {
+    yield* processText(finalText, state);
+  }
   if (state.partialLine) {
     parseFieldLine(state.partialLine, state);
     state.partialLine = '';

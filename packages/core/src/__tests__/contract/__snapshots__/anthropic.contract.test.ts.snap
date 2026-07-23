@@ -1,0 +1,124 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Anthropic contract > decodes extended-thinking.raw.sse 1`] = `
+[
+  {
+    "metadata": {
+      "messageId": "msg_01XYZ",
+      "model": "claude-sonnet-4-5-20250929",
+      "provider": "anthropic",
+      "usage": {
+        "completionTokens": 1,
+        "promptTokens": 30,
+        "totalTokens": 31,
+      },
+    },
+    "type": "metadata",
+  },
+  {
+    "metadata": {
+      "contentType": "thinking",
+      "index": 0,
+    },
+    "type": "metadata",
+  },
+  {
+    "textDelta": "Let me work through this step by step.",
+    "type": "reasoning-delta",
+  },
+  {
+    "signature": "EqQBCgIYAhIM1gbcDa9GJwZA2b4iGgxBdGxhbnRhIEdBIDMzIjRlYWFhZmFrZXNpZw==",
+    "textDelta": "",
+    "type": "reasoning-delta",
+  },
+  {
+    "metadata": {
+      "contentType": "text",
+      "index": 1,
+    },
+    "type": "metadata",
+  },
+  {
+    "textDelta": "Based on my analysis, the answer is 391.",
+    "type": "text-delta",
+  },
+  {
+    "finishReason": "stop",
+    "type": "finish",
+    "usage": {
+      "completionTokens": 60,
+      "promptTokens": 0,
+      "totalTokens": 60,
+    },
+  },
+]
+`;
+
+exports[`Anthropic contract > decodes parallel-tool-use.raw.sse with correlated tool call ids 1`] = `
+[
+  {
+    "metadata": {
+      "messageId": "msg_01ABC",
+      "model": "claude-sonnet-4-5-20250929",
+      "provider": "anthropic",
+      "usage": {
+        "completionTokens": 1,
+        "promptTokens": 25,
+        "totalTokens": 26,
+      },
+    },
+    "type": "metadata",
+  },
+  {
+    "providerIndex": "0",
+    "toolCall": {
+      "function": {
+        "arguments": "{}",
+        "name": "get_weather",
+      },
+      "id": "toolu_01A",
+      "type": "function",
+    },
+    "type": "tool-call",
+  },
+  {
+    "delta": "{"city"",
+    "providerIndex": "0",
+    "toolCallId": "toolu_01A",
+    "type": "tool-call-delta",
+  },
+  {
+    "delta": ":"NYC"}",
+    "providerIndex": "0",
+    "toolCallId": "toolu_01A",
+    "type": "tool-call-delta",
+  },
+  {
+    "providerIndex": "1",
+    "toolCall": {
+      "function": {
+        "arguments": "{}",
+        "name": "get_time",
+      },
+      "id": "toolu_01B",
+      "type": "function",
+    },
+    "type": "tool-call",
+  },
+  {
+    "delta": "{"tz":"UTC"}",
+    "providerIndex": "1",
+    "toolCallId": "toolu_01B",
+    "type": "tool-call-delta",
+  },
+  {
+    "finishReason": "tool-calls",
+    "type": "finish",
+    "usage": {
+      "completionTokens": 45,
+      "promptTokens": 0,
+      "totalTokens": 45,
+    },
+  },
+]
+`;

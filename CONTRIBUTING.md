@@ -119,7 +119,7 @@ This creates a `.md` file in the `.changeset/` directory. Commit it with your PR
 
 - Documentation-only changes to repo-level docs (README, CONTRIBUTING, etc.)
 - CI configuration changes
-- Changes to examples or the playground
+- Changes to the playground or other demo apps under `apps/`
 
 ---
 
@@ -254,10 +254,6 @@ cognikit/
 │   └── playground/           # Interactive demo app
 ├── docs/
 │   └── api/                 # API reference documentation
-├── examples/                # Example projects
-│   ├── next-chat/
-│   ├── node-cli/
-│   └── vite-voice/
 ├── packages/
 │   ├── core/                # @cognikit/core — Framework-agnostic runtime
 │   │   ├── src/

@@ -14,7 +14,7 @@ CogniKit is a monorepo composed of multiple packages — a framework-agnostic co
 
 We evaluated the following requirements for monorepo orchestration:
 
-1. **Task dependency management.** When `@cognikit/runtime` changes, `@cognikit/react` and every consumer must rebuild in the correct order.
+1. **Task dependency management.** When `@cognikit/core` changes, `@cognikit/react`, `@cognikit/agents`, `@cognikit/devtools`, and every consumer must rebuild in the correct order.
 2. **Caching.** Identical inputs (source files, dependencies, environment) must produce identical cached outputs. CI pipelines must skip work that has already been performed.
 3. **Parallelism.** Independent tasks (linting `core` while testing `react`) must execute concurrently without manual configuration.
 4. **Incremental adoption.** We must be able to start simple and layer on complexity as the monorepo scales, rather than committing to an all-or-nothing configuration.

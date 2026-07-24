@@ -7,12 +7,13 @@ interface PackageInfo {
 }
 
 const PACKAGE_LIST: Omit<PackageInfo, 'version'>[] = [
-  { name: '@cognikit/core', description: 'Protocol types, streaming pipeline, state machines' },
-  { name: '@cognikit/react', description: 'React hooks and bindings (roadmap)' },
-  { name: '@cognikit/chat', description: 'Chat UI components and hooks (roadmap)' },
-  { name: '@cognikit/tools', description: 'Tool/function-calling primitives (roadmap)' },
-  { name: '@cognikit/agents', description: 'Agent orchestration (roadmap)' },
-  { name: '@cognikit/voice', description: 'Voice input and output components (roadmap)' },
+  { name: '@cognikit/core', description: 'Types, streaming pipeline, state machines' },
+  {
+    name: '@cognikit/react',
+    description: 'Hooks and components: chat, artifacts, voice (roadmap)',
+  },
+  { name: '@cognikit/agents', description: 'Tool calling, planning, memory, workflows (roadmap)' },
+  { name: '@cognikit/devtools', description: 'Inspector, debugger, observability (roadmap)' },
 ];
 
 async function resolvePackageVersion(pkg: Omit<PackageInfo, 'version'>): Promise<PackageInfo> {

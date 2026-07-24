@@ -68,8 +68,7 @@ pnpm's `workspace:*` protocol allows packages to declare dependencies on other w
 // packages/react/package.json (excerpt)
 {
   "dependencies": {
-    "@cognikit/core": "workspace:*",
-    "@cognikit/runtime": "workspace:*"
+    "@cognikit/core": "workspace:*"
   }
 }
 ```

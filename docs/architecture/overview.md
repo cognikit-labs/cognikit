@@ -20,7 +20,7 @@ This document provides a comprehensive overview of the CogniKit architecture —
 
 ## Monorepo Structure
 
-> Only `@cognikit/core` is implemented today. Every other package below is a scaffold (`export const VERSION = '0.0.0'`) waiting on its `ROADMAP.md` phase — the tree shows the target file layout for each, not current content.
+> Only `@cognikit/core` is implemented today. Every other package below is a scaffold (`export const VERSION = '0.0.0'`) waiting on its `ROADMAP.md` phase — the tree shows the target file layout for each, not current content. CogniKit is organized around five flagship packages (`core`, `react`, `agents`, `devtools`, and the not-yet-scaffolded `create-cognikit` CLI) rather than many small ones — see [ADR 0003](./adr/0003-package-boundaries.md).
 
 ```
 cognikit/
@@ -63,28 +63,17 @@ cognikit/
 │   │   ├── README.md
 │   │   └── CHANGELOG.md
 │   │
-│   ├── react/                         # @cognikit/react — hooks/bindings (scaffold)
-│   ├── tools/                         # @cognikit/tools — tool/function calling (scaffold)
-│   ├── agents/                        # @cognikit/agents — agent orchestration (scaffold)
-│   ├── streaming/                     # @cognikit/streaming — standalone stream utils (scaffold)
-│   ├── chat/                          # @cognikit/chat — chat UI (scaffold)
-│   ├── voice/                         # @cognikit/voice — voice I/O (scaffold)
-│   ├── artifacts/                     # @cognikit/artifacts — generative artifacts (scaffold)
-│   ├── markdown/                      # @cognikit/markdown — markdown rendering (scaffold)
-│   ├── citations/                     # @cognikit/citations — citation tracking (scaffold)
-│   ├── devtools/                      # @cognikit/devtools — inspector/debugger (scaffold)
-│   ├── analytics/                     # @cognikit/analytics — usage telemetry (scaffold)
-│   ├── observability/                 # @cognikit/observability — OpenTelemetry (scaffold)
-│   ├── utils/                         # @cognikit/utils — general utilities (scaffold)
+│   ├── react/                         # @cognikit/react — hooks/components: chat, tool-call
+│   │                                  #   rendering, artifacts, voice, markdown, citations (scaffold)
+│   ├── agents/                        # @cognikit/agents — tool registry/execution, planning,
+│   │                                  #   memory, workflows, human approval, tracing (scaffold)
+│   ├── devtools/                      # @cognikit/devtools — inspector, streaming debugger,
+│   │                                  #   token usage, observability (scaffold)
+│   ├── utils/                         # @cognikit/utils — general utilities, internal-only (scaffold)
 │   ├── shared/                        # @cognikit/shared — internal-only, private (scaffold)
 │   ├── eslint-config/                 # @cognikit/eslint-config — shared flat ESLint config
 │   └── tsconfig/                      # @cognikit/tsconfig — shared tsconfig presets (base + react)
-│
-├── examples/                          # Standalone example applications (currently README-only stubs)
-│   ├── nextjs-chat/
-│   ├── streaming-demo/
-│   ├── tool-calling/
-│   └── voice-agent/
+│   # (create-cognikit, the fifth flagship package, is a CLI and not scaffolded here yet — ROADMAP.md Phase 5)
 │
 ├── docs/                              # Documentation
 │   ├── adr/                           # Architecture Decision Records
@@ -115,49 +104,55 @@ cognikit/
 
 ## Package Dependency Graph
 
-The real dependency graph is flatter than a strict N-layer model: `@cognikit/core` is the only foundation package, and feature/framework packages depend on it directly (see [ADR 0003](./adr/0003-package-boundaries.md) for the full rationale and history — an earlier draft of this ADR proposed an intermediate `runtime` layer that was never built).
+The real dependency graph is flatter than a strict N-layer model: `@cognikit/core` is the only foundation package, and the flagship feature/framework packages depend on it directly (see [ADR 0003](./adr/0003-package-boundaries.md) for the full rationale and history — earlier drafts of this ADR proposed both an intermediate `runtime` layer and a much larger set of fine-grained feature packages; neither shipped).
 
 ```
                               @cognikit/core
-                 (protocol types, streaming, state machines)
-        ┌──────────┬───────────┬────────────┬──────────────┐
-        │          │           │            │              │
-        ▼          ▼           ▼            ▼              ▼
-   @cognikit/  @cognikit/  @cognikit/  @cognikit/     (leaves, no
-     react       tools     analytics  observability   internal deps:
-        │          │                                  streaming, utils,
-        │          ▼                                  shared)
-        │     @cognikit/agents ◄───── @cognikit/streaming
-        │
-  ┌─────┼────────┬──────────┬─────────────┐
-  ▼     ▼        ▼          ▼             ▼
- chat  voice  devtools   markdown     citations
-                              │
-                              ▼
-                         @cognikit/artifacts
+                 (types, streaming, provider adapters,
+                    middleware, retry, state machines)
+                 ┌────────────────┬────────────────┐
+                 │                │                │
+                 ▼                ▼                ▼
+          @cognikit/react   @cognikit/agents   (leaves, no
+       (chat, tool-call    (tool registry/       internal deps:
+        rendering,          execution, Zod        utils, shared)
+        artifacts, voice,   validation, planning,
+        markdown,           memory, workflows,
+        citations)          human approval,
+                 │           tracing)
+                 │                │
+                 └────────┬───────┘
+                          │ (dev-time introspection)
+                          ▼
+                  @cognikit/devtools
+             (inspector, streaming debugger,
+              token usage, observability)
 ```
+
+`create-cognikit` is not shown above — it is a CLI that scaffolds new projects on top of these packages, not a runtime dependency of any of them.
 
 ### Package Roles
 
 | Group | Packages | Responsibility | Key Constraint |
 |---|---|---|---|
-| **Foundation** | `@cognikit/core` | Protocol types, streaming pipeline, state machines that every other package builds on. | Zero framework knowledge, one external dependency (`xstate`). Must work in Node.js, browser, and edge runtimes. |
-| **Non-UI features** | `@cognikit/tools`, `@cognikit/agents`, `@cognikit/streaming`, `@cognikit/analytics`, `@cognikit/observability`, `@cognikit/utils` | Framework-agnostic capabilities depending only on `core` (and, for `agents`, also `tools`/`streaming`). | No framework dependencies. |
-| **Framework binding** | `@cognikit/react` | Adapts `core` to React hooks. | Peer-depends on `react`; must not contain provider-specific protocol logic. |
-| **UI features** | `@cognikit/chat`, `@cognikit/voice`, `@cognikit/devtools`, `@cognikit/markdown`, `@cognikit/citations`, `@cognikit/artifacts` | Build on `react` (and `core` where needed) for a specific UI surface. | Peer-depends on `react`; depends on `react`/`core`, never the other way around. |
+| **Foundation** | `@cognikit/core` | Types, streaming pipeline, provider adapters, middleware, retry, state machines that every other package builds on. No UI, no React, no voice, no artifacts. | Zero framework knowledge, one external dependency (`xstate`). Must work in Node.js, browser, and edge runtimes. |
+| **UI (all of it)** | `@cognikit/react` | Every UI-facing hook and component: chat, tool-call rendering, artifacts, voice, markdown rendering, citations rendering, plus persistence, accessibility, and scrolling. | Peer-depends on `react`; depends on `core`, never the other way around. |
+| **Agentic capabilities** | `@cognikit/agents` | Tool registry, tool execution, Zod validation, planning, memory, workflows, human approval, multi-step execution, tracing. Tool calling is an agent capability, not a separate package. | Framework-agnostic; depends only on `core`. |
+| **Developer tooling** | `@cognikit/devtools` | Inspector, streaming debugger, latency/token-usage/cost analysis, request timeline, state-machine visualization, tool-call visualization, and observability (for now — see ADR 0003 for when observability might split out). | Depends on `core`; peer-depends on `react` for its UI surface. |
+| **Internal-only** | `@cognikit/utils`, `@cognikit/shared` | General-purpose helpers used across the workspace. Not presented as public packages even though `utils` is technically publishable. | No framework dependencies; `shared` is `private` and never published. |
 
 ### Dependency Rules
 
-1. **Downward only.** UI feature packages can depend on `@cognikit/react` and `@cognikit/core`; `@cognikit/react` and `@cognikit/core` never depend back on a feature package.
-2. **Direct dependency on `core` is fine.** There is no mandatory intermediate layer — a package depends on `core` directly if it needs core's types/streaming, and additionally on `react` if it renders UI.
-3. **Peer dependencies.** Framework packages (`react`, and everything depending on it) declare `react` as a peer dependency, not a direct dependency. The consumer provides the React version.
+1. **Downward only.** `@cognikit/react`, `@cognikit/agents`, and `@cognikit/devtools` can depend on `@cognikit/core`; `@cognikit/core` never depends back on them.
+2. **Direct dependency on `core` is fine.** There is no mandatory intermediate layer.
+3. **Peer dependencies.** Packages with a React surface (`react`, `devtools`) declare `react` as a peer dependency, not a direct dependency. The consumer provides the React version.
 4. **No circular dependencies.** Enforced by pnpm's strict resolution — a package cannot import from a workspace package it hasn't declared as a dependency.
 
 ---
 
 ## Build Pipeline
 
-> **Current status:** `@cognikit/core` — the only implemented package — builds via plain `tsc -b` (project references, declaration output) and ships ESM only; there's no bundler and no CJS output today. The tsup-based, dual-ESM/CJS pipeline described below is the target for feature/framework packages (`@cognikit/react`, `@cognikit/chat`, etc.) once they're implemented — none of them have a real build yet.
+> **Current status:** `@cognikit/core` — the only implemented package — builds via plain `tsc -b` (project references, declaration output) and ships ESM only; there's no bundler and no CJS output today. The tsup-based, dual-ESM/CJS pipeline described below is the target for the other flagship packages (`@cognikit/react`, `@cognikit/agents`, `@cognikit/devtools`) once they're implemented — none of them have a real build yet.
 
 ### Overview
 
@@ -225,7 +220,7 @@ Every package produces both ESM and CJS output:
 ```jsonc
 // package.json exports field
 {
-  "name": "@cognikit/chat",
+  "name": "@cognikit/react",
   "type": "module",
   "main": "./dist/index.js",       // CJS entry
   "module": "./dist/index.mjs",    // ESM entry
@@ -266,9 +261,8 @@ Turborepo manages build order automatically. `turbo.json` declares:
 This means the build order is:
 
 1. `@cognikit/core` (no dependencies)
-2. `@cognikit/runtime`, `@cognikit/devtools`, `@cognikit/observability` (depend on `core`)
-3. `@cognikit/chat`, `@cognikit/completion`, `@cognikit/thread` (depend on `runtime`)
-4. `@cognikit/react` (depends on feature packages)
+2. `@cognikit/react`, `@cognikit/agents` (depend on `core`)
+3. `@cognikit/devtools` (depends on `core`, and on `react` for its UI surface)
 
 ### Caching
 
@@ -471,7 +465,7 @@ The `.mjs` extension is used for ESM to ensure unambiguous resolution in Node.js
 
 We design for optimal tree shaking at multiple levels:
 
-1. **Package level.** Consumers only install the packages they import from. `@cognikit/chat` does not pull in `@cognikit/completion`.
+1. **Package level.** Consumers only install the packages they import from. `@cognikit/agents` does not pull in `@cognikit/devtools`.
 2. **Barrel export level.** The `index.ts` file only re-exports public symbols. Internal modules are not exported and cannot be imported by consumers.
 3. **Bundler level.** esbuild/tsup marks all exports with `/*#__PURE__*/` annotations where applicable. Side-effect-free modules are declared in `package.json` `sideEffects: false`.
 
@@ -482,14 +476,13 @@ We enforce bundle size budgets via [`size-limit`](https://github.com/ai/size-lim
 | Package | ESM Size Limit (brotli, with dependencies) | Status |
 |---|---|---|
 | `@cognikit/core` | < 18 KB | **Measured and enforced in CI** (actual: ~14.9 KB, driven mostly by the `xstate` dependency) |
-| `@cognikit/react` | < 15 KB | Not yet measured — package is a scaffold |
-| `@cognikit/chat` | < 10 KB | Not yet measured — package is a scaffold |
-| `@cognikit/tools` | < 8 KB | Not yet measured — package is a scaffold |
-| `@cognikit/agents` | < 12 KB | Not yet measured — package is a scaffold |
-| `@cognikit/devtools` | < 20 KB | Not yet measured — package is a scaffold |
-| `@cognikit/observability` | < 12 KB | Not yet measured — package is a scaffold |
+| `@cognikit/react` | < 40 KB | Not yet measured — package is a scaffold |
+| `@cognikit/agents` | < 20 KB | Not yet measured — package is a scaffold |
+| `@cognikit/devtools` | < 25 KB | Not yet measured — package is a scaffold |
 
 These budgets are enforced in CI via the `size` job in `.github/workflows/ci.yml`, using `size-limit`. A PR that exceeds a budget cannot be merged without explicit approval and justification (either raising the budget or trimming the dependency that caused the regression).
+
+`@cognikit/react`, `@cognikit/agents`, and `@cognikit/devtools` carry higher budgets than an earlier, more fine-grained package split would have — each now bundles what used to be several smaller packages (chat, artifacts, voice, markdown, and citations rendering all live in `react`, for example). The trade-off is deliberate: see [ADR 0003](./adr/0003-package-boundaries.md) for why the flagship-package model was chosen over per-feature packages. Because each package is still independently installable, a consumer of `@cognikit/react` never pays for `@cognikit/agents` or `@cognikit/devtools` regardless of how large those budgets grow.
 
 > **Current status:** only `@cognikit/core`'s ESM budget is actually checked today — it's the only implemented package, and it currently ships ESM only (see Module Resolution Strategy above), so there's no CJS output to measure. The other packages' budgets above are placeholders; measure and tighten them once each package is implemented and produces a real build — add a `size-limit` entry to that package's `package.json` and a corresponding step in the `size` CI job as part of implementing it.
 
@@ -551,11 +544,11 @@ The architecture is designed to accommodate future growth. These are areas we an
 
 ### WebSocket and Bidirectional Streaming
 
-The current runtime supports unidirectional SSE streams. The `StreamReader` interface in `@cognikit/core` is designed to accommodate bidirectional protocols. A future `@cognikit/runtime` could add `WebSocketReader` and `WebTransportReader` implementations without changing the feature packages or React bindings.
+The current runtime supports unidirectional SSE streams. The `StreamReader` interface in `@cognikit/core` is designed to accommodate bidirectional protocols. A future version of `@cognikit/core` itself could add `WebSocketReader` and `WebTransportReader` implementations directly — consistent with the flagship-package model (ADR 0003), this would not warrant a new standalone package.
 
 ### Edge Runtime Support
 
-`@cognikit/core` and `@cognikit/runtime` are already designed to work in edge runtimes (Cloudflare Workers, Vercel Edge, Deno Deploy) because they use only Web Standard APIs (`fetch`, `ReadableStream`, `TextDecoder`). As edge AI inference becomes more common, we may add an `@cognikit/edge` package with edge-specific optimizations.
+`@cognikit/core` is already designed to work in edge runtimes (Cloudflare Workers, Vercel Edge, Deno Deploy) because it uses only Web Standard APIs (`fetch`, `ReadableStream`, `TextDecoder`). As edge AI inference becomes more common, edge-specific optimizations would most likely land inside `@cognikit/core` rather than as a new package, for the same reason.
 
 ### React Server Components (RSC) Integration
 
@@ -563,17 +556,17 @@ React Server Components offer a new paradigm for data fetching. A future `@cogni
 
 ### Additional Framework Bindings
 
-The layered architecture makes adding new framework bindings mechanical:
+Because `@cognikit/react` wraps `@cognikit/core` rather than containing protocol-level logic, adding new framework bindings is mechanical:
 
-- `@cognikit/vue` — Vue 3 composables wrapping the same feature packages.
-- `@cognikit/svelte` — Svelte 5 runes/stores wrapping the same feature packages.
+- `@cognikit/vue` — Vue 3 composables wrapping `@cognikit/core` (and, where applicable, `@cognikit/agents`).
+- `@cognikit/svelte` — Svelte 5 runes/stores wrapping the same primitives.
 - `@cognikit/solid` — SolidJS signals and primitives.
 
-Each binding is approximately 500-1000 lines of glue code, plus tests and documentation.
+Each binding is approximately 500-1000 lines of glue code, plus tests and documentation. Each would be scoped as its own flagship-sized package (UI + hooks + components for that framework, not split further), consistent with ADR 0003.
 
 ### Plugin Marketplace
 
-The event bus in `@cognikit/core` and the devtools/observability packages establish a plugin-like architecture. In the future, we may formalize a plugin API that allows third-party developers to build extensions (custom stream readers, custom message processors, custom rendering components) that integrate with CogniKit.
+The event bus in `@cognikit/core` and `@cognikit/devtools`'s observability surface establish a plugin-like architecture. In the future, we may formalize a plugin API that allows third-party developers to build extensions (custom stream readers, custom message processors, custom rendering components) that integrate with CogniKit.
 
 ### WASM-Accelerated Processing
 
@@ -593,4 +586,4 @@ For performance-critical path (stream parsing, token counting), a future `@cogni
 
 ---
 
-*Last updated: 2026-07-23*
+*Last updated: 2026-07-24*

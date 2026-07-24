@@ -37,7 +37,7 @@ There is deliberately no CI job that runs `changeset version` or `changeset publ
 ```markdown
 ---
 "@cognikit/react": patch
-"@cognikit/chat": minor
+"@cognikit/agents": minor
 ---
 
 ### Added
@@ -46,7 +46,7 @@ There is deliberately no CI job that runs `changeset version` or `changeset publ
 
 ### Fixed
 
-- `useCompletion` no longer re-renders on every keystroke when `streamProtocol` is `text`.
+- `@cognikit/agents`' tool registry no longer re-validates a tool's Zod schema on every invocation when the schema hasn't changed.
 ```
 
 The YAML frontmatter declares which packages are affected and at what semver level. The markdown body is the human-readable changelog entry and will be rendered directly in `CHANGELOG.md`.
@@ -55,7 +55,7 @@ The YAML frontmatter declares which packages are affected and at what semver lev
 
 ### Independent Versioning Built In
 
-Changesets is designed from the ground up for monorepos with independent versioning. When a changeset touches `@cognikit/react` with `patch` and `@cognikit/chat` with `minor`, running `pnpm changeset version` will bump `@cognikit/react` from `0.3.1` to `0.3.2` and `@cognikit/chat` from `0.2.0` to `0.3.0`. Packages not mentioned in the changeset are left untouched.
+Changesets is designed from the ground up for monorepos with independent versioning. When a changeset touches `@cognikit/react` with `patch` and `@cognikit/agents` with `minor`, running `pnpm changeset version` will bump `@cognikit/react` from `0.3.1` to `0.3.2` and `@cognikit/agents` from `0.2.0` to `0.3.0`. Packages not mentioned in the changeset are left untouched.
 
 ### Human-Readable Changelogs
 

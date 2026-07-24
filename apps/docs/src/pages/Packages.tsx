@@ -4,87 +4,34 @@ const PACKAGES = [
     icon: 'C',
     status: 'Implemented',
     description:
-      'Protocol types, streaming pipeline (SSE parsing, chunk decoding, provider adapters), retry, middleware, request dedup, and XState lifecycle state machines. Framework-agnostic — the foundation every other package builds on.',
+      'Types, streaming pipeline (SSE parsing, chunk decoding, provider adapters), retry, middleware, request dedup, and XState lifecycle state machines. Framework-agnostic — the foundation every other package builds on. No UI.',
   },
   {
     name: '@cognikit/react',
     icon: 'R',
     status: 'Roadmap',
-    description: 'React hooks and bindings on top of @cognikit/core, starting with useChat.',
-  },
-  {
-    name: '@cognikit/chat',
-    icon: 'CH',
-    status: 'Roadmap',
-    description: 'Chat UI components and hooks (ChatMessages, ChatInput, useThread).',
-  },
-  {
-    name: '@cognikit/tools',
-    icon: 'T',
-    status: 'Roadmap',
-    description: 'Tool/function-calling definitions, schema validation, and execution.',
+    description:
+      'The primary package most users install: chat, tool-call rendering, artifacts, and voice hooks/components (useChat, useThread, useToolCall, useArtifact, useVoice), plus persistence, accessibility, markdown, and citations rendering.',
   },
   {
     name: '@cognikit/agents',
     icon: 'AG',
     status: 'Roadmap',
-    description: 'Agent orchestration: observe → plan → act → reflect loops, memory, tool use.',
-  },
-  {
-    name: '@cognikit/artifacts',
-    icon: 'AR',
-    status: 'Roadmap',
     description:
-      'Rendering and management of generative artifacts (code, images, charts, diagrams).',
-  },
-  {
-    name: '@cognikit/voice',
-    icon: 'V',
-    status: 'Roadmap',
-    description: 'Voice input and output components — speech-to-text, text-to-speech, VAD.',
-  },
-  {
-    name: '@cognikit/markdown',
-    icon: 'M',
-    status: 'Roadmap',
-    description: 'Markdown rendering components for AI-generated content.',
-  },
-  {
-    name: '@cognikit/citations',
-    icon: 'CI',
-    status: 'Roadmap',
-    description: 'Citation and source tracking components.',
+      'Everything agentic: tool registry, tool execution, Zod validation, planning, memory, workflows, human approval, and tracing. Tool calling is an agent capability, not a separate package.',
   },
   {
     name: '@cognikit/devtools',
     icon: 'D',
     status: 'Roadmap',
     description:
-      'Developer tooling: streaming debugger, tool-call trace viewer, state machine visualizer.',
+      'Developer tooling: inspector, streaming debugger, latency/token-usage/cost analysis, request timeline, state-machine visualization, and observability.',
   },
   {
-    name: '@cognikit/analytics',
-    icon: 'AN',
+    name: 'create-cognikit',
+    icon: 'CLI',
     status: 'Roadmap',
-    description: 'Usage analytics and telemetry.',
-  },
-  {
-    name: '@cognikit/observability',
-    icon: 'O',
-    status: 'Roadmap',
-    description: 'OpenTelemetry integration: traces, spans, token/latency metrics.',
-  },
-  {
-    name: '@cognikit/streaming',
-    icon: 'S',
-    status: 'Roadmap',
-    description: 'Standalone streaming utilities.',
-  },
-  {
-    name: '@cognikit/utils',
-    icon: 'U',
-    status: 'Roadmap',
-    description: 'General-purpose utility functions shared across CogniKit packages.',
+    description: 'CLI for bootstrapping new CogniKit projects from starter templates.',
   },
 ] as const;
 
@@ -93,9 +40,14 @@ export default function Packages() {
     <article className="doc-page">
       <h1>Packages</h1>
       <p className="doc-subtitle">
-        CogniKit is organized into focused, composable packages. Only <code>@cognikit/core</code> is
-        implemented today — everything else below is scaffolded and tracked on the{' '}
-        <a href="https://github.com/cognikit-labs/cognikit/blob/main/ROADMAP.md">Roadmap</a>.
+        CogniKit revolves around five flagship packages instead of many small ones. Only{' '}
+        <code>@cognikit/core</code> is implemented today — everything else below is scaffolded and
+        tracked on the{' '}
+        <a href="https://github.com/cognikit-labs/cognikit/blob/main/ROADMAP.md">Roadmap</a>. See{' '}
+        <a href="https://github.com/cognikit-labs/cognikit/blob/main/docs/adr/0003-package-boundaries.md">
+          ADR 0003
+        </a>{' '}
+        for why the package list consolidated from many feature packages down to five.
       </p>
 
       <div className="packages-grid">
@@ -131,21 +83,22 @@ export default function Packages() {
           <code>xstate</code>). The foundation.
         </li>
         <li>
-          <code>@cognikit/react</code> — Depends on <code>@cognikit/core</code>. React-specific
-          layer; <code>react</code> is a peer dependency.
+          <code>@cognikit/react</code> — Depends on <code>@cognikit/core</code>. Owns all UI: chat,
+          tool-call rendering, artifacts, voice, markdown, and citations; <code>react</code> is a
+          peer dependency.
         </li>
         <li>
-          <code>@cognikit/tools</code>, <code>@cognikit/analytics</code>,{' '}
-          <code>@cognikit/observability</code> — Depend on <code>@cognikit/core</code> directly.
+          <code>@cognikit/agents</code> — Depends on <code>@cognikit/core</code> only. Owns all
+          agentic capability: tool registry/execution, planning, memory, workflows, tracing.
         </li>
         <li>
-          <code>@cognikit/agents</code> — Depends on <code>@cognikit/core</code>,{' '}
-          <code>@cognikit/tools</code>, and <code>@cognikit/streaming</code>.
+          <code>@cognikit/devtools</code> — Depends on <code>@cognikit/core</code>;{' '}
+          <code>react</code> is a peer dependency for its inspector UI. Owns developer tooling and
+          observability.
         </li>
         <li>
-          <code>@cognikit/chat</code>, <code>@cognikit/voice</code>, <code>@cognikit/devtools</code>
-          , <code>@cognikit/markdown</code>, <code>@cognikit/citations</code> — Depend on{' '}
-          <code>@cognikit/react</code> for their UI layer.
+          <code>create-cognikit</code> — A CLI that scaffolds new projects on top of the above; not
+          a runtime dependency of any of them.
         </li>
       </ul>
 

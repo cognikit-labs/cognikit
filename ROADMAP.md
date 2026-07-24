@@ -1,12 +1,18 @@
 # Roadmap
 
-This document outlines the planned development phases for CogniKit. It is a living document — priorities may shift based on community feedback, ecosystem changes, and real-world usage patterns.
+This document outlines the planned development phases for CogniKit. It is a living document - priorities may shift based on community feedback, ecosystem changes, and real-world usage patterns.
+
+CogniKit is organized around **five flagship packages**, each corresponding to one phase below: `@cognikit/core`, `@cognikit/react`, `@cognikit/agents`, `@cognikit/devtools`, and `create-cognikit`. Earlier drafts of this roadmap split the same surface area across many more standalone packages (`chat`, `streaming`, `tools`, `artifacts`, `voice`, `markdown`, `citations`, `analytics`, `observability`). That split added packaging overhead without a corresponding benefit - most of those concerns are either UI (and belong with everything else UI-related in `@cognikit/react`) or agent capabilities (and belong with everything else agentic in `@cognikit/agents`). This revision folds each of them into the flagship package that owns their responsibility; see [ADR 0003](./docs/adr/0003-package-boundaries.md) for the full rationale.
 
 ---
 
-## Phase 0: Repository Setup ✅ Complete
+## Phase 1: Core Runtime ✅ Complete
 
-**Goal**: Establish the monorepo infrastructure, CI/CD pipeline, and development tooling.
+**Goal**: Establish the monorepo infrastructure and build the framework-agnostic runtime that every other package depends on. This is the foundation of CogniKit.
+
+**Deliverable**: `@cognikit/core`
+
+### Infrastructure
 
 | # | Item | Status |
 | - | ---- | ------ |
@@ -21,41 +27,38 @@ This document outlines the planned development phases for CogniKit. It is a livi
 | 9 | Set up GitHub Actions CI (lint, typecheck, test, build) | ✅ |
 | 10 | Add `.editorconfig`, `.npmrc`, `.gitignore` | ✅ |
 
-**Deliverables**: Working monorepo with automated CI and quality tooling.
-
----
-
-## Phase 1: Core Runtime ✅ Complete
-
-**Goal**: Build the framework-agnostic runtime that all other packages depend on. This is the foundation of CogniKit.
-
-**Dependencies**: Phase 0
+### Runtime
 
 | # | Item | Status |
 | - | ---- | ------ |
 | 1 | Define core types: `Message`, `ToolCall`, `ToolResult`, `StreamChunk`, `ChatOptions` | ✅ |
 | 2 | Implement SSE streaming parser with incremental parsing | ✅ |
 | 3 | Implement streaming pipeline: request → parse → buffer → emit | ✅ |
-| 4 | Add `AbortController` integration — pre-fetch + mid-stream cancellation via signal threading | ✅ |
+| 4 | Add `AbortController` integration - pre-fetch + mid-stream cancellation via signal threading | ✅ |
 | 5 | Implement automatic retry with exponential backoff + full jitter | ✅ |
 | 6 | Build middleware/plugin system for request/response interception | ✅ |
 | 7 | Implement header management and auth token handling | ✅ |
 | 8 | Add request deduplication for concurrent identical calls | ✅ |
 | 9 | Build XState v5 state machines for chat and streaming lifecycle | ✅ |
-| 10 | Write comprehensive unit tests (99 tests, 9 suites) | ✅ |
+| 10 | Write comprehensive unit tests (250 tests, 20 files) | ✅ |
 | 11 | Split API surface: `runChat()` push (callbacks + abort + auto-assembly) + `streamChat()` pull (async iterable) | ✅ |
 | 12 | Package publishing setup (npm, provenance, automated releases) | ✅ |
-| 13 | Publish `@cognikit/core@0.1.1` to npm | ✅ |
+| 13 | Publish `@cognikit/core@0.1.3` to npm | ✅ |
+| 14 | Push test coverage to 90%+ | 📋 |
 
-**Deliverables**: `@cognikit/core` package with types, streaming pipeline, middleware, and plugin system.
+**Deliverables**: Working monorepo with automated CI and quality tooling, plus `@cognikit/core` with types, streaming pipeline, middleware, and plugin system.
 
 ---
 
-## Phase 2: Chat 📋 TODO
+## Phase 2: React 📋 TODO
 
-**Goal**: Deliver the core chat experience — the primary use case for CogniKit.
+**Goal**: Deliver the primary way most developers will use CogniKit - hooks and components covering chat, tool-call rendering, generative artifacts, and voice, all in a single package.
 
 **Dependencies**: Phase 1
+
+**Deliverable**: `@cognikit/react`
+
+### Chat
 
 | # | Item | Status |
 | - | ---- | ------ |
@@ -68,116 +71,118 @@ This document outlines the planned development phases for CogniKit. It is a livi
 | 7 | Add message persistence (localStorage, IndexedDB) | 📋 |
 | 8 | Implement scroll management (auto-scroll, scroll-to-bottom button) | 📋 |
 | 9 | Add accessibility: ARIA live regions, keyboard navigation, focus management | 📋 |
-| 10 | Write unit and integration tests | 📋 |
-| 11 | Create example: basic Next.js chat app | 📋 |
-| 12 | Publish `@cognikit/react@0.2.0-alpha` | 📋 |
 
-**Deliverables**: Working chat components and hooks with persistence and a11y.
+### Content Rendering
+
+| # | Item | Status |
+| - | ---- | ------ |
+| 10 | Add markdown rendering for message content | 📋 |
+| 11 | Add citations/source rendering for message content | 📋 |
+
+### Tool Call Rendering
+
+| # | Item | Status |
+| - | ---- | ------ |
+| 12 | Build `useToolCall` hook (invoke, status, result, render) | 📋 |
+| 13 | Build `ToolCallRenderer` component | 📋 |
+| 14 | Streaming tool call updates in chat messages | 📋 |
+
+Tool call *rendering* lives here; the tool registry, execution, and validation that power it are an agent capability - see Phase 3.
+
+### Artifacts
+
+| # | Item | Status |
+| - | ---- | ------ |
+| 15 | Define artifact content types (code, image, chart, table, svg, mermaid) | 📋 |
+| 16 | Implement `useArtifact` hook (parse, stream, render, download) | 📋 |
+| 17 | Build `ArtifactCard` component (preview card with content type badge) | 📋 |
+| 18 | Build `ArtifactViewer` component (full-screen viewer with toolbar) | 📋 |
+| 19 | Add syntax highlighting integration (Shiki) | 📋 |
+| 20 | Implement Mermaid diagram rendering | 📋 |
+| 21 | Add download/export functionality per content type | 📋 |
+| 22 | Implement artifact versioning (iterate with model) | 📋 |
+
+### Voice
+
+| # | Item | Status |
+| - | ---- | ------ |
+| 23 | Implement `useVoice` hook wrapping speech-to-text (STT) with Web Speech API and cloud fallbacks | 📋 |
+| 24 | Implement text-to-speech (TTS) with streaming audio output | 📋 |
+| 25 | Build `VoiceRecorder` component (record, pause, stop, visualizer) | 📋 |
+| 26 | Add Voice Activity Detection (VAD) for automatic speech detection | 📋 |
+| 27 | Implement audio visualization (waveform, levels) | 📋 |
+| 28 | Add push-to-talk mode alongside VAD mode | 📋 |
+| 29 | Integrate voice with `useChat` (voice input → text → model → voice output) | 📋 |
+| 30 | Accessibility: captions, transcripts, volume control | 📋 |
+
+### Wrap-up
+
+| # | Item | Status |
+| - | ---- | ------ |
+| 31 | Write unit and integration tests | 📋 |
+| 32 | Create example apps (basic chat, tool calling, artifacts, voice) | 📋 |
+| 33 | Publish `@cognikit/react@0.1.0` | 📋 |
+
+**Deliverables**: `@cognikit/react` - hooks and components for chat, tool-call rendering, artifacts, and voice, with persistence and accessibility built in.
 
 ---
 
-## Phase 3: Tool Calling 📋 TODO
+## Phase 3: Agents 📋 TODO
 
-**Goal**: Enable structured tool/function calling with type-safe schemas and client-side rendering.
+**Goal**: Own everything agentic - from type-safe tool calling up through autonomous multi-step workflows. Tool calling is an agent capability, not an independent package: registering and executing a tool is the smallest unit of agent behavior, and it shares infrastructure (validation, lifecycle tracking, tracing) with the larger planning/memory/workflow surface.
 
-**Dependencies**: Phase 2
+**Dependencies**: Phase 1
+
+**Deliverable**: `@cognikit/agents`
+
+### Tool Calling
 
 | # | Item | Status |
 | - | ---- | ------ |
 | 1 | Define `ToolDefinition` and `ToolCall` core types | 📋 |
 | 2 | Implement Zod schema integration for tool parameter validation | 📋 |
-| 3 | Build `useToolCall` hook (invoke, status, result, render) | 📋 |
-| 4 | Implement tool registry (register, resolve, invoke) | 📋 |
-| 5 | Build `ToolCallRenderer` component | 📋 |
-| 6 | Add tool call lifecycle states (pending, executing, success, error) | 📋 |
-| 7 | Implement client-side tool execution | 📋 |
-| 8 | Add tool call confirmation flow (user approves before execution) | 📋 |
-| 9 | Streaming tool call updates in chat messages | 📋 |
-| 10 | Write tests for tool call flows | 📋 |
-| 11 | Create example: tool-calling assistant | 📋 |
-| 12 | Publish updated packages | 📋 |
+| 3 | Implement tool registry (register, resolve, invoke) | 📋 |
+| 4 | Implement client-side tool execution | 📋 |
+| 5 | Add tool call lifecycle states (pending, executing, success, error) | 📋 |
+| 6 | Add tool call confirmation flow (human approval before execution) | 📋 |
 
-**Deliverables**: Type-safe tool calling with Zod validation, client execution, and UI rendering.
+`@cognikit/react`'s `useToolCall` hook and `ToolCallRenderer` component (Phase 2) are the UI layer on top of this registry and execution engine.
 
----
-
-## Phase 4: Artifacts 📋 TODO
-
-**Goal**: Support for generative artifacts — content types that AI models produce beyond plain text (code, images, structured data, diagrams).
-
-**Dependencies**: Phase 2
+### Planning & Memory
 
 | # | Item | Status |
 | - | ---- | ------ |
-| 1 | Define artifact content types (code, image, chart, table, svg, mermaid) | 📋 |
-| 2 | Implement `useArtifact` hook (parse, stream, render, download) | 📋 |
-| 3 | Build `ArtifactCard` component (preview card with content type badge) | 📋 |
-| 4 | Build `ArtifactViewer` component (full-screen viewer with toolbar) | 📋 |
-| 5 | Add syntax highlighting integration (Shiki) | 📋 |
-| 6 | Implement Mermaid diagram rendering | 📋 |
-| 7 | Add download/export functionality per content type | 📋 |
-| 8 | Implement artifact versioning (iterate with model) | 📋 |
-| 9 | Write tests for artifact parsing and rendering | 📋 |
-| 10 | Create example: code generation with artifacts | 📋 |
-| 11 | Publish updated packages | 📋 |
+| 7 | Design agent loop architecture (observe → plan → act → reflect) | 📋 |
+| 8 | Implement agent planning (break goal into steps) | 📋 |
+| 9 | Build agent memory system (short-term context + long-term storage) | 📋 |
 
-**Deliverables**: Artifact components and hooks for rich AI-generated content.
-
----
-
-## Phase 5: Voice 📋 TODO
-
-**Goal**: Speech-to-text and text-to-speech capabilities for multimodal AI interactions.
-
-**Dependencies**: Phase 2
+### Workflows & Oversight
 
 | # | Item | Status |
 | - | ---- | ------ |
-| 1 | Implement speech-to-text (STT) hook with Web Speech API and cloud fallbacks | 📋 |
-| 2 | Implement text-to-speech (TTS) hook with streaming audio output | 📋 |
-| 3 | Build `VoiceRecorder` component (record, pause, stop, visualizer) | 📋 |
-| 4 | Add Voice Activity Detection (VAD) for automatic speech detection | 📋 |
-| 5 | Implement audio visualization (waveform, levels) | 📋 |
-| 6 | Add push-to-talk mode alongside VAD mode | 📋 |
-| 7 | Integrate voice with `useChat` (voice input → text → model → voice output) | 📋 |
-| 8 | Accessibility: captions, transcripts, volume control | 📋 |
-| 9 | Write tests for voice hooks and components | 📋 |
-| 10 | Create example: voice-enabled chat | 📋 |
-| 11 | Publish updated packages | 📋 |
+| 10 | Implement multi-step execution with agent configuration (model, tools, system prompt, max steps) | 📋 |
+| 11 | Implement agent interruption and human-in-the-loop approval | 📋 |
+| 12 | Add agent execution tracing | 📋 |
 
-**Deliverables**: Voice I/O components with STT, TTS, and VAD.
-
----
-
-## Phase 6: Agents 📋 TODO
-
-**Goal**: Higher-level agent abstractions for autonomous multi-step AI workflows.
-
-**Dependencies**: Phase 3 (Tool Calling)
+### Wrap-up
 
 | # | Item | Status |
 | - | ---- | ------ |
-| 1 | Design agent loop architecture (observe → plan → act → reflect) | 📋 |
-| 2 | Implement `useAgent` hook (goal, steps, tools, memory) | 📋 |
-| 3 | Build agent memory system (short-term context + long-term storage) | 📋 |
-| 4 | Implement agent planning (break goal into steps) | 📋 |
-| 5 | Add agent step visualization component | 📋 |
-| 6 | Implement agent interruption and human-in-the-loop | 📋 |
-| 7 | Build agent configuration (model, tools, system prompt, max steps) | 📋 |
-| 8 | Add agent execution tracing | 📋 |
-| 9 | Write tests for agent loop and memory | 📋 |
-| 10 | Create example: research agent | 📋 |
-| 11 | Publish updated packages | 📋 |
+| 13 | Write tests for tool call flows, agent loop, and memory | 📋 |
+| 14 | Create example: research agent | 📋 |
+| 15 | Publish `@cognikit/agents@0.1.0` | 📋 |
 
-**Deliverables**: Agent hooks and components for autonomous multi-step AI workflows.
+**Deliverables**: `@cognikit/agents` - type-safe tool calling with Zod validation and client-side execution, plus planning, memory, workflows, tracing, and human approval for autonomous multi-step agents.
 
 ---
 
-## Phase 7: DevTools 📋 TODO
+## Phase 4: DevTools 📋 TODO
 
-**Goal**: Developer tooling for debugging, inspecting, and optimizing AI integrations.
+**Goal**: Give developers visibility into what CogniKit is doing at runtime - streaming, tool calls, state transitions, token spend - in one developer tooling package. Observability (metrics, tracing infrastructure) lives here for now rather than as its own package; see [ADR 0003](./docs/adr/0003-package-boundaries.md) for when that might change.
 
-**Dependencies**: Phase 2, Phase 3
+**Dependencies**: Phase 1, Phase 2, Phase 3
+
+**Deliverable**: `@cognikit/devtools`
 
 | # | Item | Status |
 | - | ---- | ------ |
@@ -186,82 +191,59 @@ This document outlines the planned development phases for CogniKit. It is a livi
 | 3 | Build tool call trace viewer (timeline of all tool invocations) | 📋 |
 | 4 | Implement message inspector (view raw message payloads) | 📋 |
 | 5 | Add token usage dashboard (input/output tokens, cost estimates) | 📋 |
-| 6 | Build network waterfall view (request timing, retries, errors) | 📋 |
+| 6 | Build request timeline / network waterfall view (request timing, retries, errors) | 📋 |
 | 7 | Implement state machine visualizer (live state chart) | 📋 |
-| 8 | Add DevTools toggle and overlay system | 📋 |
-| 9 | Write tests for DevTools components | 📋 |
-| 10 | Publish `@cognikit/react` with DevTools export | 📋 |
+| 8 | Add OpenTelemetry integration (traces and spans) for production observability | 📋 |
+| 9 | Build latency histograms (TTFB, time-to-completion, inter-chunk delay) | 📋 |
+| 10 | Implement error rate tracking by error code | 📋 |
+| 11 | Document observability setup (OTEL collector, export to Datadog/Grafana/etc.) | 📋 |
+| 12 | Add DevTools toggle and overlay system | 📋 |
+| 13 | Write tests for DevTools components | 📋 |
+| 14 | Publish `@cognikit/devtools@0.1.0` | 📋 |
 
-**Deliverables**: In-app DevTools panel for debugging AI integrations.
-
----
-
-## Phase 8: Observability 📋 TODO
-
-**Goal**: Production observability for monitoring, alerting, and cost tracking.
-
-**Dependencies**: Phase 2
-
-| # | Item | Status |
-| - | ---- | ------ |
-| 1 | Implement OpenTelemetry integration (traces and spans) | 📋 |
-| 2 | Add token usage metrics collection | 📋 |
-| 3 | Build latency histograms (TTFB, time-to-completion, inter-chunk delay) | 📋 |
-| 4 | Implement error rate tracking by error code | 📋 |
-| 5 | Add custom span attributes for AI-specific metadata | 📋 |
-| 6 | Build observability dashboard (optional, self-hosted) | 📋 |
-| 7 | Document observability setup (OTEL collector, export to Datadog/Grafana/etc.) | 📋 |
-| 8 | Create example: observability with Grafana | 📋 |
-| 9 | Publish updated core with observability exports | 📋 |
-
-**Deliverables**: OpenTelemetry-based observability for production AI monitoring.
+**Deliverables**: In-app DevTools panel for debugging AI integrations, plus OpenTelemetry-based observability for production monitoring.
 
 ---
 
-## Phase 9: Playground 📋 TODO
+## Phase 5: Developer Experience 📋 TODO
 
-**Goal**: An interactive playground app showcasing all CogniKit features in one place.
+**Goal**: Make it effortless to start a new CogniKit project and to explore what the toolkit can do, via a public playground, complete documentation, and a project scaffolding CLI.
 
-**Dependencies**: Phases 1-8
+**Dependencies**: Phases 1-4
 
-| # | Item | Status |
-| - | ---- | ------ |
-| 1 | Scaffold playground app (Next.js App Router) | 📋 |
-| 2 | Implement chat demo (streaming, tool calling, artifacts) | 📋 |
-| 3 | Implement voice demo (STT, TTS, VAD) | 📋 |
-| 4 | Implement agent demo (multi-step workflows) | 📋 |
-| 5 | Integrate DevTools panel into playground | 📋 |
-| 6 | Add theme switcher (light, dark, system) | 📋 |
-| 7 | Add API key configuration UI | 📋 |
-| 8 | Implement shareable demo links | 📋 |
-| 9 | Deploy to playground.cognikit.dev | 📋 |
-| 10 | Add E2E tests for playground | 📋 |
+**Deliverable**: `create-cognikit`
 
-**Deliverables**: Public playground at playground.cognikit.dev.
-
----
-
-## Phase 10: Templates 📋 TODO
-
-**Goal**: Provide scaffolding and starter templates for the most common AI application patterns.
-
-**Dependencies**: Phases 1-8
+### Playground & Documentation
 
 | # | Item | Status |
 | - | ---- | ------ |
-| 1 | Build `create-cognikit` CLI (project scaffolding) | 📋 |
-| 2 | Template: Chat Bot (Next.js + CogniKit chat) | 📋 |
-| 3 | Template: Customer Support Agent (chat + tool calling + knowledge base) | 📋 |
-| 4 | Template: Code Assistant (artifacts + code generation) | 📋 |
-| 5 | Template: Voice Assistant (voice I/O) | 📋 |
-| 6 | Template: Research Agent (agent loop + tool calling) | 📋 |
-| 7 | Template: Minimal (Node.js + core only, no UI framework) | 📋 |
-| 8 | Add template tests and CI verification | 📋 |
-| 9 | Write template documentation and READMEs | 📋 |
-| 10 | Publish `create-cognikit@1.0.0-beta` | 📋 |
-| 11 | Release `@cognikit/*@1.0.0-beta` | 📋 |
+| 1 | Implement chat demo (streaming, tool calling, artifacts) | 📋 |
+| 2 | Implement voice demo (STT, TTS, VAD) | 📋 |
+| 3 | Implement agent demo (multi-step workflows) | 📋 |
+| 4 | Integrate DevTools panel into playground | 📋 |
+| 5 | Add theme switcher (light, dark, system) | 📋 |
+| 6 | Add API key configuration UI | 📋 |
+| 7 | Implement shareable demo links | 📋 |
+| 8 | Deploy to playground.cognikit.dev | 📋 |
+| 9 | Add E2E tests for playground | 📋 |
+| 10 | Complete API reference and guide documentation | 📋 |
 
-**Deliverables**: `create-cognikit` CLI with 6 starter templates and v1.0.0-beta release.
+### CLI & Templates
+
+| # | Item | Status |
+| - | ---- | ------ |
+| 11 | Build `create-cognikit` CLI (project scaffolding) | 📋 |
+| 12 | Template: Chat (Next.js + `@cognikit/react` chat) | 📋 |
+| 13 | Template: Voice Assistant (voice I/O) | 📋 |
+| 14 | Template: Tool Calling (chat + tool calling) | 📋 |
+| 15 | Template: Research Agent (agent loop + tool calling) | 📋 |
+| 16 | Template: Minimal (Node.js + `@cognikit/core` only, no UI framework) | 📋 |
+| 17 | Add template tests and CI verification | 📋 |
+| 18 | Write template documentation and READMEs | 📋 |
+| 19 | Publish `create-cognikit@1.0.0-beta` | 📋 |
+| 20 | Release `@cognikit/*@1.0.0-beta` | 📋 |
+
+**Deliverables**: Public playground at playground.cognikit.dev, complete documentation, and `create-cognikit` CLI with 5 starter templates, culminating in the `v1.0.0-beta` release.
 
 ---
 
@@ -269,15 +251,16 @@ This document outlines the planned development phases for CogniKit. It is a livi
 
 These items are on our radar but not yet scheduled into a specific phase:
 
-- **Vue adapter** (`@cognikit/vue`) — Vue 3 composables and components
-- **Svelte adapter** (`@cognikit/svelte`) — Svelte stores and components
-- **Solid adapter** (`@cognikit/solid`) — SolidJS signals and components
-- **Multi-model routing** — Intelligent model selection based on cost, latency, capability
-- **Caching layer** — Built-in response caching with TTL and invalidation strategies
-- **RAG utilities** — Retrieval-augmented generation helpers
-- **Prompt management** — Version-controlled prompt templates with A/B testing
-- **React Native support** — Mobile-optimized components and native voice integration
-- **Edge runtime optimization** — First-class support for Cloudflare Workers, Deno Deploy, Vercel Edge
+- **Vue adapter** (`@cognikit/vue`) - Vue 3 composables and components
+- **Svelte adapter** (`@cognikit/svelte`) - Svelte stores and components
+- **Solid adapter** (`@cognikit/solid`) - SolidJS signals and components
+- **Standalone observability package** (`@cognikit/observability`) - split out of `@cognikit/devtools` if production observability needs outgrow developer tooling
+- **Multi-model routing** - Intelligent model selection based on cost, latency, capability
+- **Caching layer** - Built-in response caching with TTL and invalidation strategies
+- **RAG utilities** - Retrieval-augmented generation helpers
+- **Prompt management** - Version-controlled prompt templates with A/B testing
+- **React Native support** - Mobile-optimized components and native voice integration
+- **Edge runtime optimization** - First-class support for Cloudflare Workers, Deno Deploy, Vercel Edge
 
 ---
 

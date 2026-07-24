@@ -119,16 +119,16 @@ The hooks-first approach follows the React (and modern UI framework) principle o
 
 ### Tree-Shakeability by Construction
 
-Named exports at the package level plus per-feature packages (ADR 0003) mean that tree-shaking is enforced by the architecture, not by trust in the bundler:
+Named exports at the package level, plus flagship-package boundaries (ADR 0003), mean that tree-shaking is enforced partly by the architecture and partly by the bundler, depending on the level:
 
-- A consumer who imports `useChat` from `@cognikit/chat` never downloads `useCompletion` from the `chat` package (named export + bundler dead-code elimination).
-- A consumer who imports from `@cognikit/chat` never downloads `@cognikit/completion` (package-level boundary).
+- A consumer who imports `useChat` from `@cognikit/react` should not download `VoiceRecorder` or Mermaid-diagram rendering (named export + bundler dead-code elimination — this is the module-level guarantee, not a package-level one, since chat and voice now share a package).
+- A consumer who imports from `@cognikit/react` never downloads `@cognikit/agents` (package-level boundary).
 
 ### Framework-Agnostic Core
 
-The hooks-first approach cleanly separates framework-agnostic logic from framework-specific rendering. The core packages (`@cognikit/core`, `@cognikit/runtime`, `@cognikit/chat`, etc.) export **pure functions and reactive primitives** that are framework-agnostic. The React package (`@cognikit/react`) exports **React hooks** that wrap those primitives with `useState`, `useEffect`, `useSyncExternalStore`, etc.
+The hooks-first approach cleanly separates framework-agnostic logic from framework-specific rendering. `@cognikit/core` and `@cognikit/agents` export **pure functions and reactive primitives** that are framework-agnostic. The React package (`@cognikit/react`) exports **React hooks** that wrap those primitives with `useState`, `useEffect`, `useSyncExternalStore`, etc.
 
-When we add Vue support, the Vue package (`@cognikit/vue`) will export **Vue composables** that wrap the same core primitives with `ref`, `watch`, `onMounted`, etc. The core primitives do not change.
+When we add Vue support, the Vue package (`@cognikit/vue`) will export **Vue composables** that wrap the same `@cognikit/core`/`@cognikit/agents` primitives with `ref`, `watch`, `onMounted`, etc. The core primitives do not change.
 
 ### Ecosystem Precedent
 
@@ -178,7 +178,7 @@ CogniKit follows this established pattern because it has been proven at scale ac
 
 ### Default Exports
 
-**Pros:** Fewer characters to type. Some developers prefer `import useChat from '@cognikit/chat'`.
+**Pros:** Fewer characters to type. Some developers prefer `import useChat from '@cognikit/react'`.
 
 **Cons:** Poor tree-shaking. Auto-import ambiguity. Non-standard in the ESM world. The JavaScript ecosystem is converging on named exports (Node.js ESM, Deno, and bundlers all prefer named exports). TypeScript's own recommendation is to prefer named exports.
 

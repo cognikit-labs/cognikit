@@ -103,77 +103,7 @@ importers:
       '@cognikit/core':
         specifier: workspace:*
         version: link:../core
-      '@cognikit/streaming':
-        specifier: workspace:*
-        version: link:../streaming
-      '@cognikit/tools':
-        specifier: workspace:*
-        version: link:../tools
     devDependencies:
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
-  packages/analytics:
-    dependencies:
-      '@cognikit/core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
-  packages/artifacts:
-    dependencies:
-      '@cognikit/markdown':
-        specifier: workspace:*
-        version: link:../markdown
-      '@cognikit/react':
-        specifier: workspace:*
-        version: link:../react
-      react:
-        specifier: ^19.0.0
-        version: 19.2.7
-    devDependencies:
-      '@cognikit/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
-  packages/chat:
-    dependencies:
-      '@cognikit/core':
-        specifier: workspace:*
-        version: link:../core
-      '@cognikit/react':
-        specifier: workspace:*
-        version: link:../react
-      react:
-        specifier: ^19.0.0
-        version: 19.2.7
-    devDependencies:
-      '@cognikit/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
-  packages/citations:
-    dependencies:
-      '@cognikit/react':
-        specifier: workspace:*
-        version: link:../react
-      react:
-        specifier: ^19.0.0
-        version: 19.2.7
-    devDependencies:
-      '@cognikit/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
       vitest:
         specifier: ^3.1.1
         version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
@@ -237,32 +167,6 @@ importers:
         specifier: ^8.22.0
         version: 8.65.0(eslint@10.7.0(jiti@2.6.1))(typescript@5.9.3)
 
-  packages/markdown:
-    dependencies:
-      '@cognikit/react':
-        specifier: workspace:*
-        version: link:../react
-      react:
-        specifier: ^19.0.0
-        version: 19.2.7
-    devDependencies:
-      '@cognikit/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
-  packages/observability:
-    dependencies:
-      '@cognikit/core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
   packages/react:
     dependencies:
       '@cognikit/core':
@@ -285,45 +189,10 @@ importers:
         specifier: ^3.1.1
         version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
 
-  packages/streaming:
-    devDependencies:
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
-  packages/tools:
-    dependencies:
-      '@cognikit/core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
   packages/tsconfig: {}
 
   packages/utils:
     devDependencies:
-      vitest:
-        specifier: ^3.1.1
-        version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)
-
-  packages/voice:
-    dependencies:
-      '@cognikit/core':
-        specifier: workspace:*
-        version: link:../core
-      '@cognikit/react':
-        specifier: workspace:*
-        version: link:../react
-      react:
-        specifier: ^19.0.0
-        version: 19.2.7
-    devDependencies:
-      '@cognikit/tsconfig':
-        specifier: workspace:*
-        version: link:../tsconfig
       vitest:
         specifier: ^3.1.1
         version: 3.2.7(@types/node@26.1.1)(jiti@2.6.1)(tsx@4.23.1)(yaml@2.9.0)

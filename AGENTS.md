@@ -53,6 +53,8 @@ See `.changeset/*.md` for the detailed per-change writeups of the real-world-gap
 
 ## Package Map
 
+CogniKit revolves around five flagship packages — `core`, `react`, `agents`, `devtools`, and `create-cognikit` — rather than many small ones. UI features (chat, tool-call rendering, artifacts, voice, markdown, citations) all live in `@cognikit/react`; agentic features (tool registry/execution, planning, memory, workflows, tracing) all live in `@cognikit/agents`; developer tooling and observability live in `@cognikit/devtools`. See [ADR 0003](./docs/adr/0003-package-boundaries.md) and [ROADMAP.md](./ROADMAP.md) for the full rationale.
+
 ```
 cognikit/
 ├── apps/
@@ -60,29 +62,21 @@ cognikit/
 │   └── playground/       # Interactive demo app (Vite + React)
 ├── packages/
 │   ├── core/             # ✅ ACTIVE — @cognikit/core (types, streaming, pipeline)
-│   ├── react/            # 📋 TODO — @cognikit/react (hooks, components)
-│   ├── chat/             # 📋 — @cognikit/chat (UI components)
-│   ├── streaming/        # 📋 — @cognikit/streaming
-│   ├── tools/            # 📋 — @cognikit/tools
-│   ├── agents/           # 📋 — @cognikit/agents
-│   ├── artifacts/        # 📋 — @cognikit/artifacts
-│   ├── voice/            # 📋 — @cognikit/voice
-│   ├── markdown/         # 📋 — @cognikit/markdown
-│   ├── citations/        # 📋 — @cognikit/citations
-│   ├── analytics/        # 📋 — @cognikit/analytics
-│   ├── observability/    # 📋 — @cognikit/observability
-│   ├── devtools/         # 📋 — @cognikit/devtools
-│   ├── utils/            # 📋 — @cognikit/utils
-│   ├── shared/           # 📋 — @cognikit/shared
+│   ├── react/            # 📋 TODO — @cognikit/react (hooks, components, all UI)
+│   ├── agents/           # 📋 TODO — @cognikit/agents (tool calling, planning, memory, workflows)
+│   ├── devtools/         # 📋 TODO — @cognikit/devtools (inspector, debugger, observability)
+│   ├── utils/            # 📋 — @cognikit/utils (internal-only helpers)
+│   ├── shared/           # 📋 — @cognikit/shared (internal-only, private)
 │   ├── eslint-config/    # Internal shared ESLint config
 │   └── tsconfig/         # Internal shared TS config
 ├── docs/
 │   ├── adr/              # Architecture Decision Records
 │   ├── architecture/     # Architecture docs
 │   └── contributing/     # Contributor guides
-├── examples/             # Standalone example projects
 └── .github/workflows/    # CI/CD (ci.yml: lint/typecheck/test/build/changeset-check/size; preview-docs.yml)
 ```
+
+`create-cognikit`, the fifth flagship package (a CLI, not a `packages/*` library), does not exist yet — it ships in Phase 5 of the roadmap.
 
 ---
 
@@ -212,5 +206,5 @@ For more detail, see:
 
 ---
 
-**Last Updated**: 2026-07-23
+**Last Updated**: 2026-07-24
 **Current Phase**: 1 (Core Runtime) — 12/13 items complete

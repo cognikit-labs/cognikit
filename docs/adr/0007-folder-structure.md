@@ -7,6 +7,8 @@
 - **Superseded by:** None
 
 > **2026-07-23 amendment:** the original version of this ADR specified a parallel `tests/` directory mirroring `src/`, and rejected co-locating tests inside `src/`. What was actually built — consistently, across all 17 packages — is tests co-located in `src/__tests__/`. This revision documents the convention actually in use and moves the `tests/`-mirror approach to Alternatives Considered. It also corrects references to a root `vitest.workspace.ts` file, which does not exist; each package configures Vitest independently.
+>
+> **2026-07-24 amendment:** the `examples/` directory described below was removed. It never grew past four README-only stubs (`nextjs-chat`, `streaming-demo`, `tool-calling`, `voice-agent`) — no `package.json`, no source, and (contrary to this ADR's original Consequences section) it was never actually wired into CI. The "three-directory root" decision is revised to a **two-directory root** (`apps/`, `packages/`). Any future standalone example application will live under `apps/` instead — accepting the trade-off that `apps/` members are pnpm workspace packages consuming `@cognikit/*` via `workspace:*`, not standalone installs of the published npm package the way the original `examples/` design intended. Since nothing was ever built under the old design, this is a simplification, not a reversal of working infrastructure.
 
 ---
 
@@ -21,13 +23,13 @@ CogniKit is a multi-package monorepo with packages, example applications, toolin
 
 ## Decision
 
-We adopt a **three-directory root** structure:
+We adopt a **two-directory root** structure (originally three — see the 2026-07-24 amendment above):
 
 ```
 cognikit/
-├── apps/               # Application packages (not published to npm)
+├── apps/               # Application packages (not published to npm) —
+│                       # includes standalone example/demo apps
 ├── packages/           # Library packages (published to npm)
-├── examples/           # Standalone example applications
 ├── docs/               # Documentation (ADRs, architecture, guides)
 ├── tooling/            # Shared tooling configuration
 ├── turbo.json          # Turborepo pipeline
@@ -54,22 +56,22 @@ Every CogniKit library package lives here, one directory per package:
 ```
 packages/
 ├── core/              # @cognikit/core
-├── runtime/           # @cognikit/runtime
-├── chat/              # @cognikit/chat
-├── completion/        # @cognikit/completion
-├── thread/            # @cognikit/thread
 ├── react/             # @cognikit/react
+├── agents/            # @cognikit/agents
 ├── devtools/          # @cognikit/devtools
-└── observability/     # @cognikit/observability
+├── utils/             # @cognikit/utils (internal-only)
+└── shared/            # @cognikit/shared (internal-only, private)
 ```
+
+CogniKit is organized around a small number of flagship packages rather than one package per feature — see [ADR 0003](./0003-package-boundaries.md) for the full rationale. `create-cognikit`, the fifth flagship package, is a CLI and does not live under `packages/`.
 
 Each package follows a **uniform internal structure**:
 
 ```
-packages/chat/
+packages/react/
 ├── src/                    # Source code
 │   ├── index.ts            # Barrel export (public API surface)
-│   ├── use-chat.ts         # Primary hook implementation
+│   ├── use-chat.ts         # useChat hook implementation
 │   ├── types.ts            # Public type definitions
 │   ├── utils.ts            # Internal utilities
 │   └── __tests__/          # Tests, co-located with the source they cover
@@ -90,7 +92,7 @@ packages/chat/
 Every package has a single entry point: `src/index.ts`. This file re-exports the public API and nothing else:
 
 ```typescript
-// packages/chat/src/index.ts
+// packages/react/src/index.ts
 export { useChat } from './use-chat';
 export type { UseChatOptions, UseChatReturn, ChatMessage } from './types';
 
@@ -109,21 +111,9 @@ TypeScript's `compilerOptions.paths` and ESLint's `import/no-internal-modules` r
 
 Tests live inside `src/__tests__/`, next to the code they cover, rather than in a parallel top-level `tests/` directory. This makes a test easy to find from its source file (and vice versa) without mentally mapping between two parallel trees, and each package's `tsconfig.json` simply excludes `src/__tests__` from the build (`"exclude": ["src/__tests__", "dist", "node_modules"]`) so test-only code never ships in `dist/`.
 
-### `examples/` — Standalone Example Applications
+### `examples/` — Removed (2026-07-24)
 
-Example applications are not part of the monorepo's workspaces — they are standalone projects that depend on local CogniKit packages via workspace references or local file paths:
-
-```
-examples/
-├── nextjs-chat/          # Next.js App Router chat application
-├── vite-react-streaming/ # Vite + React streaming demo
-├── nodejs-cli/           # Node.js CLI using CogniKit core
-└── vue-nuxt-chat/        # Future: Nuxt + Vue example
-```
-
-Examples are not defined in `pnpm-workspace.yaml` because they should be able to use their own tooling (different TypeScript versions, different ESLint configs, etc.) without affecting the monorepo. Each example has its own `package.json`, `tsconfig.json`, etc.
-
-Examples are built and tested in CI to prevent drift — if an API change breaks an example, CI catches it.
+This ADR originally specified a standalone, non-workspace `examples/` directory here. It was removed after never growing past four README-only stubs — see the amendment note at the top of this document. Any future example/demo application lives under `apps/` as a regular workspace member instead.
 
 ### `docs/` — Documentation
 
@@ -159,11 +149,10 @@ tooling/
 
 ### Predictable
 
-The three-directory root (`apps/`, `packages/`, `examples/`) gives every contributor an immediate answer to "where does this live?":
+The two-directory root (`apps/`, `packages/`) gives every contributor an immediate answer to "where does this live?":
 
 - Is it a library to be published? → `packages/`
-- Is it an application that consumes the libraries? → `apps/`
-- Is it a standalone example for demonstration? → `examples/`
+- Is it an application, or a demo/example app, that consumes the libraries? → `apps/`
 
 The uniform internal structure (every package has `src/index.ts`, `tests/`, `__internal__/`) means that once a contributor understands one package, they understand all of them.
 
@@ -213,8 +202,8 @@ A contributor who has worked on any modern JavaScript monorepo will immediately 
 ### Negative
 
 - **Root directory can feel busy.** With `turbo.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `eslint.config.mjs`, `vitest.workspace.ts`, `package.json`, `.github/`, `.changeset/`, and the top-level directories, the root has many entries. This is unavoidable for any well-configured monorepo and is mitigated by the fact that most contributors work within a specific package, not at the root.
-- **Nesting depth.** A file deep in the tree (`packages/chat/src/__internal__/state-machine.ts`) has more path segments than in a flat project. Modern editors and terminals handle this well, and Turborepo's `--filter` makes sure you only operate on relevant packages.
-- **Examples can drift.** Because examples are standalone (not in the workspace), they can fall out of date if not maintained. We mitigate this by building and testing examples in CI on every PR. If an API change breaks an example, the CI failure forces the PR author to update the example or make the change non-breaking.
+- **Nesting depth.** A file deep in the tree (`packages/react/src/__internal__/state-machine.ts`) has more path segments than in a flat project. Modern editors and terminals handle this well, and Turborepo's `--filter` makes sure you only operate on relevant packages.
+- **`apps/`-based examples are workspace-linked, not real npm installs.** Since the original standalone `examples/` directory was removed (2026-07-24 amendment) in favor of demo apps living under `apps/`, any future example app will consume `@cognikit/*` via `workspace:*` like `apps/playground` does today — convenient for keeping examples in sync with source changes, but it can't catch a packaging bug (e.g. a bad `exports` map, a missing `files` entry) that would only surface for a real `npm install` consumer. If that class of bug matters enough to test for, it needs a separate, deliberately-standalone check — not something the current structure provides for free.
 
 ## Alternatives Considered
 
@@ -224,7 +213,7 @@ A contributor who has worked on any modern JavaScript monorepo will immediately 
 
 **Cons:** Deep nesting complicates package discovery. The `packages/*/` glob in `pnpm-workspace.yaml` would need to become `packages/**/*`, which is less clear about intent. Paths become unwieldy (`packages/frameworks/react/chat/src/index.ts`). Most Turborepo projects use a flat `packages/` directory.
 
-**Why rejected:** Flat `packages/` is simpler and more predictable. The `@cognikit/` scope prefix already provides namespace distinction, and the package name communicates the relationship (e.g., `@cognikit/react` vs `@cognikit/chat`).
+**Why rejected:** Flat `packages/` is simpler and more predictable. The `@cognikit/` scope prefix already provides namespace distinction, and the package name communicates the relationship (e.g., `@cognikit/react` vs `@cognikit/agents`).
 
 ### `src/` at Root Level (No `packages/`)
 

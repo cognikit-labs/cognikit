@@ -22,9 +22,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@cognikit/core": "workspace:*",
-    "@cognikit/tools": "workspace:*",
-    "@cognikit/streaming": "workspace:*"
+    "@cognikit/core": "workspace:*"
   },
   "devDependencies": {
     "vitest": "^3.1.1"

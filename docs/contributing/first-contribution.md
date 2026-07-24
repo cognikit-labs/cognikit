@@ -108,7 +108,7 @@ pnpm install
 This will:
 
 - Install all dependencies for all packages using pnpm's content-addressable storage.
-- Create symlinks between workspace packages (e.g., `packages/react/node_modules/@cognikit/chat` → `packages/chat`).
+- Create symlinks between workspace packages (e.g., `packages/react/node_modules/@cognikit/core` → `packages/core`).
 - Set up Git hooks via Husky (pre-commit linting, commit message validation).
 
 > **What if pnpm install fails?** See the [Troubleshooting](#troubleshooting) section.
@@ -180,7 +180,7 @@ pnpm dev
 
 #### Working Across Packages
 
-If you're making changes that span multiple packages (e.g., adding a feature to `@cognikit/chat` that `@cognikit/react` needs to consume), you can run builds in dependency order:
+If you're making changes that span multiple packages (e.g., adding a type to `@cognikit/core` that `@cognikit/react` needs to consume), you can run builds in dependency order:
 
 ```bash
 # Build the entire dependency chain
@@ -225,13 +225,13 @@ pnpm format:check
 
 ```bash
 # Run tests for a specific package
-pnpm --filter @cognikit/chat test
+pnpm --filter @cognikit/react test
 
 # Run a specific test file
-pnpm --filter @cognikit/chat vitest run tests/chat-manager.test.ts
+pnpm --filter @cognikit/react vitest run src/__tests__/use-chat.test.ts
 
 # Run tests in watch mode (re-runs on file changes)
-pnpm --filter @cognikit/chat vitest
+pnpm --filter @cognikit/react vitest
 
 # Run tests matching a pattern
 pnpm --filter @cognikit/react vitest run -t "should handle streaming"
@@ -305,17 +305,17 @@ Example changeset output (`.changeset/tasty-cats-sleep.md`):
 ```markdown
 ---
 "@cognikit/react": patch
-"@cognikit/chat": minor
+"@cognikit/agents": minor
 ---
 
 ### Added
 
 - `useChat` hook now supports `onToolCall` callback for tool invocations.
-- `ChatManager` exposes a `tools` registry for registering tool handlers.
+- `@cognikit/agents` exposes a `tools` registry for registering tool handlers.
 
 ### Fixed
 
-- `useCompletion` no longer re-renders on every keystroke when `streamProtocol` is `text`.
+- `useChat` no longer re-renders on every keystroke when streaming a partial tool-call argument.
 ```
 
 ### Changeset Writing Tips

@@ -16,7 +16,7 @@
     "clean": "echo 'No clean needed for eslint-config'"
   },
   "dependencies": {
-    "@eslint/js": "^9.19.0",
+    "@eslint/js": "^10.0.1",
     "typescript-eslint": "^8.22.0"
   },
   "peerDependencies": {

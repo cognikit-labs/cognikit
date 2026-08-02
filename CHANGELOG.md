@@ -55,5 +55,4 @@ During the `0.x` development phase, minor versions may include breaking changes 
 ## Stay Updated
 
 - Watch the [GitHub repository](https://github.com/cognikit-labs/cognikit) for release notifications
-- Join our [Discord](https://discord.gg/cognikit) for release announcements
 - Follow [@cognikit](https://twitter.com/cognikit) on Twitter/X

@@ -104,5 +104,5 @@ We gratefully acknowledge the security researchers who have responsibly disclose
 ## Contact
 
 - **Security issues**: [security@cognikit.dev](mailto:security@cognikit.dev)
-- **General inquiries**: [Discord](https://discord.gg/cognikit) or [GitHub Discussions](https://github.com/cognikit-labs/cognikit/discussions)
+- **General inquiries**: [GitHub Discussions](https://github.com/cognikit-labs/cognikit/discussions)
 - **PGP Key**: Available upon request for encrypted communication

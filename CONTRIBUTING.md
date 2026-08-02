@@ -284,7 +284,6 @@ cognikit/
 
 - 📖 **Documentation**: Start with the [README](./README.md) and [Design Principles](./DESIGN_PRINCIPLES.md)
 - 💬 **GitHub Discussions**: [Ask questions](https://github.com/cognikit-labs/cognikit/discussions) on our forum
-- 🗨️ **Discord**: [Join our server](https://discord.gg/cognikit) for real-time chat
 - 🐛 **Issues**: [Browse existing issues](https://github.com/cognikit-labs/cognikit/issues) or open a new one
 
 When asking for help, please provide:

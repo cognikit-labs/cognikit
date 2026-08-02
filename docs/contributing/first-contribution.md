@@ -637,7 +637,6 @@ If you believe your PR does NOT need a changeset (e.g., it's a typo fix in docs 
 ### Community
 
 - **[GitHub Discussions](https://github.com/cognikit-labs/cognikit/discussions)** — Ask questions, share ideas, and discuss CogniKit with the community.
-- **[Discord Server](https://discord.gg/cognikit)** — Real-time chat with maintainers and contributors.
 
 ### Stuck?
 

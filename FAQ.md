@@ -48,9 +48,8 @@ We welcome contributions! Start here:
 
 1. Read the [Contributing Guide](./CONTRIBUTING.md)
 2. Browse [open issues](https://github.com/cognikit-labs/cognikit/issues) labeled `good first issue` or `help wanted`
-3. Join our [Discord](https://discord.gg/cognikit) to discuss ideas before coding
-4. Check the [Roadmap](./ROADMAP.md) to see where help is most needed
-5. Read the [Design Principles](./DESIGN_PRINCIPLES.md) to understand our approach
+3. Check the [Roadmap](./ROADMAP.md) to see where help is most needed
+4. Read the [Design Principles](./DESIGN_PRINCIPLES.md) to understand our approach
 
 For your first contribution, we recommend picking up a documentation improvement or a small bug fix.
 
@@ -77,7 +76,6 @@ If you're using CogniKit in production during pre-release, we recommend:
 
 - Pinning to exact versions (`0.2.0` not `^0.2.0`)
 - Reading the [CHANGELOG](./CHANGELOG.md) before upgrading
-- Joining our [Discord](https://discord.gg/cognikit) for upgrade support
 
 Once 1.0 is released, we will follow strict semver with clear migration paths for breaking changes.
 
@@ -132,7 +130,6 @@ The React hooks (`useChat`, `useCompletion`) handle the streaming lifecycle for 
 We're here to help:
 
 - 💬 [GitHub Discussions](https://github.com/cognikit-labs/cognikit/discussions) — For technical questions and ideas
-- 🗨️ [Discord](https://discord.gg/cognikit) — For real-time chat with the team and community
 - 🐛 [GitHub Issues](https://github.com/cognikit-labs/cognikit/issues) — For bug reports and feature requests
 - 📧 [Email](mailto:hello@cognikit.dev) — For private inquiries
 

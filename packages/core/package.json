@@ -40,7 +40,7 @@
     "fixtures:record": "tsx scripts/record-fixtures.ts"
   },
   "dependencies": {
-    "xstate": "^5.19.0"
+    "xstate": "^5.32.6"
   },
   "devDependencies": {
     "@size-limit/preset-small-lib": "^11.1.4",

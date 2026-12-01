@@ -55,20 +55,6 @@ export default function Installation() {
               <code>react</code>, <code>react-dom</code> (&ge;19)
             </td>
           </tr>
-          <tr>
-            <td>
-              <code>@cognikit/utils</code>
-            </td>
-            <td>None</td>
-          </tr>
-          <tr>
-            <td>
-              <code>@cognikit/adapters</code>
-            </td>
-            <td>
-              <code>@cognikit/core</code>
-            </td>
-          </tr>
         </tbody>
       </table>
 

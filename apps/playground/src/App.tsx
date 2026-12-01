@@ -12,8 +12,6 @@ const PACKAGE_LIST: Omit<PackageInfo, 'version'>[] = [
     name: '@cognikit/react',
     description: 'Hooks and components: chat, artifacts, voice (roadmap)',
   },
-  { name: '@cognikit/agents', description: 'Tool calling, planning, memory, workflows (roadmap)' },
-  { name: '@cognikit/devtools', description: 'Inspector, debugger, observability (roadmap)' },
 ];
 
 async function resolvePackageVersion(pkg: Omit<PackageInfo, 'version'>): Promise<PackageInfo> {

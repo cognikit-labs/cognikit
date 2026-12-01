@@ -81,7 +81,7 @@ export function finalizeToolCalls(toolCalls: ToolCall[]): ToolCall[] {
 /**
  * Fold a `reasoning-delta` chunk into the list of reasoning blocks. Text is
  * appended to the last block while it has no signature; a chunk carrying a
- * `signature` closes the current block (Anthropic's `signature_delta`), and
+ * `signature` closes the current block, and
  * the next text starts a new one. Other chunk types return the list unchanged.
  */
 export function accumulateReasoning(
@@ -112,8 +112,7 @@ export function accumulateReasoning(
 
 /**
  * Usage reported by a chunk, if any: a `finish` chunk's `usage`, or a
- * `metadata` chunk tagged `event: 'usage'` (OpenAI's `include_usage` final
- * event, Gemini's interim usage updates).
+ * `metadata` chunk tagged `event: 'usage'` (usage sent separately).
  */
 export function usageFromChunk(chunk: StreamChunk): CompletionUsage | undefined {
   if (chunk.type === 'finish') return chunk.usage;

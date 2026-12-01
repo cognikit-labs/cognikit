@@ -30,8 +30,8 @@ import {
   usageFromChunk,
 } from './accumulate.js';
 import type { ReasoningBlock } from './accumulate.js';
-import { decodeResponse } from './adapters/responses/index.js';
 import { readStreamChunks } from './chunk-decoder.js';
+import { decodeResponse } from './protocol.js';
 import {
   DEFAULT_RETRY_CONFIG,
   calculateBackoff,
@@ -51,22 +51,32 @@ export interface StreamPipelineOptions extends ChatOptions {
   dedupCache?: ReturnType<typeof import('../dedup.js').createDedupCache>;
 }
 
+/**
+ * The request body (CogniKit protocol, see docs/protocol.md). All keys are
+ * camelCase, matching the response chunks. Optional fields are omitted
+ * when unset; your backend decides what to do with each.
+ */
 function buildRequestBody(options: StreamPipelineOptions): Record<string, unknown> {
   const body: Record<string, unknown> = {
     messages: options.messages.map(serializeMessage),
     stream: options.stream ?? true,
   };
-  if (options.model) body.model = options.model;
-  if (options.system) body.system = options.system;
-  if (options.maxTokens !== undefined) body.max_tokens = options.maxTokens;
-  if (options.temperature !== undefined) body.temperature = options.temperature;
-  if (options.topP !== undefined) body.top_p = options.topP;
-  if (options.stop !== undefined) body.stop = options.stop;
-  if (options.presencePenalty !== undefined) body.presence_penalty = options.presencePenalty;
-  if (options.frequencyPenalty !== undefined) body.frequency_penalty = options.frequencyPenalty;
-  if (options.seed !== undefined) body.seed = options.seed;
-  if (options.responseFormat !== undefined) body.response_format = options.responseFormat;
-  if (options.toolChoice !== undefined) body.tool_choice = options.toolChoice;
+  const optional = {
+    model: options.model,
+    system: options.system,
+    maxTokens: options.maxTokens,
+    temperature: options.temperature,
+    topP: options.topP,
+    stop: options.stop,
+    presencePenalty: options.presencePenalty,
+    frequencyPenalty: options.frequencyPenalty,
+    seed: options.seed,
+    responseFormat: options.responseFormat,
+    toolChoice: options.toolChoice,
+  };
+  for (const [key, value] of Object.entries(optional)) {
+    if (value !== undefined && value !== '') body[key] = value;
+  }
   if (options.tools?.length) {
     body.tools = options.tools.map((t) => ({
       name: t.name,
@@ -78,21 +88,21 @@ function buildRequestBody(options: StreamPipelineOptions): Record<string, unknow
 }
 
 function serializeMessage(msg: Message): Record<string, unknown> {
-  const serialized: Record<string, unknown> = { role: msg.role, content: msg.content };
-  if (msg.toolCalls?.length) serialized.tool_calls = msg.toolCalls;
+  const serialized: Record<string, unknown> = { id: msg.id, role: msg.role, content: msg.content };
+  if (msg.createdAt) serialized.createdAt = msg.createdAt.toISOString();
+  if (msg.toolCalls?.length) serialized.toolCalls = msg.toolCalls;
   if (msg.toolResults?.length) {
-    serialized.tool_results = msg.toolResults.map((tr) => ({
-      tool_call_id: tr.toolCallId,
-      tool_name: tr.toolName,
+    serialized.toolResults = msg.toolResults.map((tr) => ({
+      toolCallId: tr.toolCallId,
+      toolName: tr.toolName,
       result: tr.result,
-      // An Error serializes to `{}`, so send its message explicitly.
-      is_error: Boolean(tr.error),
-      error: tr.error ? { message: tr.error.message, name: tr.error.name } : undefined,
+      // An Error serializes to `{}`, so send its name and message explicitly.
+      ...(tr.error ? { error: { name: tr.error.name, message: tr.error.message } } : {}),
     }));
   }
-  if (msg.metadata) serialized.metadata = msg.metadata;
-  // The backend maps this to the provider's thinking-block format.
   if (msg.reasoning?.length) serialized.reasoning = msg.reasoning;
+  if (msg.annotations?.length) serialized.annotations = msg.annotations;
+  if (msg.metadata) serialized.metadata = msg.metadata;
   return serialized;
 }
 

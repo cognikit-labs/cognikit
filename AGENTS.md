@@ -4,7 +4,9 @@ Entry point for AI coding agents working on CogniKit. **Keep it current after ev
 
 ## What this is
 
-CogniKit is a toolkit for AI chat frontends. The frontend sends a conversation to the app's own backend; the backend calls a model provider and streams the reply back. `@cognikit/core` is the frontend half: it sends the request, reads the streamed reply, and turns any supported provider format into one typed `StreamChunk` union.
+CogniKit is the frontend half of AI chat **for apps that bring their own backend**. The frontend sends the conversation to the app's backend (any language); the backend runs whatever model or agent it wants and streams the reply back in the [CogniKit protocol](./docs/protocol.md). `@cognikit/core` sends the request, decodes and validates the stream into typed `StreamChunk`s, and assembles the reply.
+
+**Direction:** CogniKit does not decode provider formats (OpenAI, Anthropic, Gemini, …) and never calls providers. Supporting them means chasing each vendor's changes; the backend owns that. Keep the protocol small, documented and stable — `docs/protocol.md` is the contract, and changing it is a breaking change.
 
 - pnpm workspaces + Turborepo, strict TypeScript 5.8 (`moduleResolution: "bundler"`)
 - Biome for lint and format, Vitest for tests, Changesets for versioning
@@ -24,13 +26,13 @@ CogniKit is a toolkit for AI chat frontends. The frontend sends a conversation t
 
 One request, top to bottom (all paths under `packages/core/src`):
 
-1. **`stream/pipeline.ts`** — `streamChat()` builds the JSON body, applies request middleware, fetches, checks the HTTP status and retries transient failures (only before any output has been yielded). `runChat()` wraps it and resolves with the assembled reply.
+1. **`stream/pipeline.ts`** — `streamChat()` builds the JSON request body (camelCase, per the protocol), applies request middleware, fetches, checks the HTTP status and retries transient failures (only before any output has been yielded). `runChat()` wraps it and resolves with the assembled reply.
 2. **`stream/sse-parser.ts`** — bytes → SSE events.
-3. **`stream/chunk-decoder.ts`** — SSE events → `StreamChunk`s, via the adapters in **`stream/adapters/`** (OpenAI, Anthropic, Gemini, CogniKit; the first that recognizes an event wins), plus per-stream fix-ups such as tool-call id resolution.
+3. **`stream/chunk-decoder.ts`** + **`stream/protocol.ts`** — SSE events → `StreamChunk`s. `protocol.ts` validates each chunk against the spec: off-spec data becomes an `error` chunk (`PARSE_ERROR`/`INVALID_CHUNK`), unknown types are skipped.
 4. **`stream/accumulate.ts`** — folds chunks into tool calls, reasoning blocks and usage. Shared by `runChat()` and `chatMachine`.
 5. **`state/chat-machine.ts`** — XState machine holding multi-turn chat state for UI bindings.
 
-`types.ts` defines `Message` and `StreamChunk`. Optional add-ons: `middleware.ts`, `stream/retry.ts`, `dedup.ts`, and `stream/adapters/responses/` (for `stream: false`).
+`types.ts` defines `Message` and `StreamChunk`. Optional add-ons: `middleware.ts`, `stream/retry.ts`, `dedup.ts`, and `decodeResponse` in `protocol.ts` (for `stream: false`).
 
 ### Two ways to consume a stream — keep both
 
@@ -40,16 +42,13 @@ One request, top to bottom (all paths under `packages/core/src`):
 ## Known gaps
 
 - Dedup: if the first caller stops reading, joined callers' streams end too; the key ignores `tools` and `maxTokens`.
-- `Provider.fetch` is declared but not used; the pipeline always calls the global `fetch`.
+- No way to pass a custom `fetch` (the pipeline always uses the global one).
 - Zod schemas as tool `parameters` are not converted — pass JSON Schema.
-- The Vercel AI SDK stream format is not recognized (decodes to empty text).
 - SSE lines ending in a bare CR (no LF) are not split.
-- Provider fixtures in `src/__tests__/fixtures/recorded/` are hand-written; re-record with `pnpm --filter @cognikit/core fixtures:record`.
-- Test coverage is 82% (goal 90%).
 
 ## What to work on next
 
-1. `useChat` in `@cognikit/react`, plus a playground page that talks to a real backend (text, tool call, second turn, stop).
+1. `useChat` in `@cognikit/react`, plus a playground with a small reference backend speaking the protocol (text, tool call, second turn, stop).
 2. Let that work drive changes to core; close the known gaps it runs into.
 
 ## Conventions

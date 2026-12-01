@@ -52,8 +52,7 @@ cognikit/
 │   │   │       ├── chunk-decoder.ts  # SSE event → typed StreamChunk
 │   │   │       ├── retry.ts          # Backoff + retry classification, Retry-After parsing
 │   │       ├── accumulate.ts     # Folds chunks into tool calls, reasoning, usage
-│   │   │       ├── adapters/         # OpenAI / Anthropic / Gemini / CogniKit SSE decoders
-│   │   │       └── adapters/responses/  # Non-streaming (stream: false) JSON decoders
+│   │   │       └── protocol.ts       # CogniKit protocol: decode + validate chunks and JSON replies
 │   │   ├── src/__tests__/            # Co-located unit tests (see ADR 0007)
 │   │   │   ├── fixtures/recorded/    # Captured provider SSE bytes, per scenario
 │   │   │   ├── contract/             # Replays recorded fixtures through the real parser (no network)
@@ -100,7 +99,7 @@ The real dependency graph is flatter than a strict N-layer model: `@cognikit/cor
 
 ```
                               @cognikit/core
-                 (types, streaming, provider adapters,
+                 (types, streaming, protocol decoding,
                     middleware, retry, state machines)
                  ┌────────────────┬────────────────┐
                  │                │                │
@@ -127,7 +126,7 @@ The real dependency graph is flatter than a strict N-layer model: `@cognikit/cor
 
 | Group | Packages | Responsibility | Key Constraint |
 |---|---|---|---|
-| **Foundation** | `@cognikit/core` | Types, streaming pipeline, provider adapters, middleware, retry, state machines that every other package builds on. No UI, no React, no voice, no artifacts. | Zero framework knowledge, one external dependency (`xstate`). Must work in Node.js, browser, and edge runtimes. |
+| **Foundation** | `@cognikit/core` | Types, streaming pipeline, protocol decoding, middleware, retry, state machine that every other package builds on. No UI, no React, no voice, no artifacts. | Zero framework knowledge, one external dependency (`xstate`). Must work in Node.js, browser, and edge runtimes. |
 | **UI (all of it)** | `@cognikit/react` | Every UI-facing hook and component: chat, tool-call rendering, artifacts, voice, markdown rendering, citations rendering, plus persistence, accessibility, and scrolling. | Peer-depends on `react`; depends on `core`, never the other way around. |
 | **Agentic capabilities** | `@cognikit/agents` | Tool registry, tool execution, Zod validation, planning, memory, workflows, human approval, multi-step execution, tracing. Tool calling is an agent capability, not a separate package. | Framework-agnostic; depends only on `core`. |
 | **Developer tooling** | `@cognikit/devtools` | Inspector, streaming debugger, latency/token-usage/cost analysis, request timeline, state-machine visualization, tool-call visualization, and observability (for now — see ADR 0003 for when observability might split out). | Depends on `core`; peer-depends on `react` for its UI surface. |
@@ -287,11 +286,9 @@ Unit tests are the foundation. Every exported function, class, and adapter has u
 
 Unit tests are fast (single-digit ms per test), deterministic, and run on every `git push` via CI (`pnpm test`).
 
-### Contract Tests: why not just unit-test against hand-written fixtures?
+### Protocol and fuzz tests
 
-Hand-written JSON/SSE fixtures are exactly right for testing parsing logic deterministically and cheaply — and `core`'s adapter unit tests (`src/__tests__/adapters/*.test.ts`) keep using them for that. The failure mode is relying on them as the *only* check against a real external wire format: the same person who writes the adapter also writes the fixture, so the test can confirm "the code matches what I believe the format is" while silently diverging from what OpenAI/Anthropic/Gemini actually send.
-
-The contract tests close that gap for `@cognikit/core` specifically: `scripts/record-fixtures.ts` is a manual, never-in-CI script that makes real (billed) API calls against each provider's native streaming endpoint and captures the raw response bytes to `src/__tests__/fixtures/recorded/**/*.raw.sse`. The committed `contract/*.test.ts` tests replay those bytes with no network access — a real provider format change surfaces as a snapshot diff a maintainer has to consciously accept, rather than silent breakage. This is necessary, not sufficient: there's no way to detect provider drift automatically without live calls in CI (deliberately out of scope — costs money, needs secrets), so someone still has to periodically re-run the recording script and review the diff.
+`@cognikit/core` decodes exactly one wire format, the [CogniKit protocol](../protocol.md). `src/__tests__/protocol.test.ts` covers every chunk type and every way a backend can get it wrong (missing fields, wrong types, invalid JSON). `src/__tests__/fuzz/` uses `fast-check` to re-split sample protocol streams at random byte offsets — including inside multi-byte UTF-8 characters — and checks the decoded chunks never change.
 
 ### Test Configuration
 
@@ -341,9 +338,9 @@ abort();
 await done.catch(() => {});
 ```
 
-Under the hood, `runChat` → `streamChat` → fetch (with retry/backoff) → `readStreamChunks` (SSE parsing + provider-format auto-detection via the adapter registry) → chunk middleware → your callbacks. See `packages/core/src/stream/pipeline.ts` for the full orchestration.
+Under the hood, `runChat` → `streamChat` → fetch (with retry/backoff) → `readStreamChunks` (SSE parsing + protocol decoding and validation) → chunk middleware → your callbacks. See `packages/core/src/stream/pipeline.ts` for the full orchestration.
 
-The adapter registry auto-detects 4 response formats, tried in order — OpenAI, Anthropic, Gemini, and a CogniKit-native format purpose-built for custom backends (`packages/core/src/stream/adapters/cognikit.ts`) — regardless of format, `@cognikit/core` always sends one fixed request body shape to `api`. See the core README's [Connecting Your Own Backend](../../packages/core/README.md#connecting-your-own-backend) for the full request/response contract.
+Backends speak the [CogniKit protocol](../protocol.md): a `POST` with the conversation as JSON, answered with `data: {JSON chunk}` server-sent events. Any language can implement it; the spec includes Next.js/Hono/Bun, Express and FastAPI examples.
 
 ### Planned: `@cognikit/react`'s `useChat` on top of the chat state machine
 

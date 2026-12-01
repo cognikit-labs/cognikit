@@ -3,127 +3,84 @@ export default function GettingStarted() {
     <article className="doc-page">
       <h1>Getting Started</h1>
       <p className="doc-subtitle">
-        Learn how to build your first AI-powered application with CogniKit in under 5 minutes.
+        Stream AI replies from your own backend into your frontend in a few minutes.
+      </p>
+
+      <h2>How it fits together</h2>
+      <p>
+        Your frontend sends the conversation to <strong>your backend</strong>. Your backend calls
+        whatever model or agent you use — API keys stay on the server — and streams the reply back
+        in the small CogniKit protocol. <code>@cognikit/core</code> handles the frontend side.
       </p>
 
       <h2>Prerequisites</h2>
       <ul>
         <li>
-          <strong>Node.js</strong> 20 or later
+          <strong>Node.js</strong> 20 or later for your frontend tooling
         </li>
-        <li>
-          <strong>pnpm</strong> 9 or later (recommended)
-        </li>
-        <li>
-          A <strong>React 19</strong> project (Vite, Next.js, Remix, etc.)
-        </li>
-        <li>An API key from your preferred provider (OpenAI, Anthropic, Google, etc.)</li>
+        <li>A backend you control, in any language, that can stream an HTTP response</li>
       </ul>
 
-      <h2>Quick Start</h2>
-      <p>
-        After installing the packages, you can start streaming AI responses in just a few lines of
-        code. Here&apos;s a minimal example using the React hooks:
-      </p>
-
+      <h2>1. Install</h2>
       <pre>
-        <code>{`import { useChat } from "@cognikit/react";
+        <code>npm install @cognikit/core</code>
+      </pre>
 
-function ChatBox() {
-  const { messages, input, setInput, send } = useChat({
-    provider: "openai",
-    model: "gpt-4o",
+      <h2>2. Stream a reply in the frontend</h2>
+      <pre>
+        <code>{`import { runChat } from "@cognikit/core";
+
+const { done, abort } = runChat({
+  api: "/api/chat",
+  messages: [{ id: "1", role: "user", content: "Tell me a joke" }],
+  onChunk(chunk) {
+    if (chunk.type === "text-delta") output.textContent += chunk.textDelta;
+  },
+});
+
+const reply = await done;      // the assembled message
+console.log(reply.finishReason); // "stop", "tool-calls", ...`}</code>
+      </pre>
+
+      <h2>3. Answer from your backend</h2>
+      <p>
+        Respond with <code>Content-Type: text/event-stream</code> and one JSON chunk per event,
+        ending with a <code>finish</code> chunk. A Web-standard handler (Next.js, Hono, Bun, Deno,
+        Cloudflare Workers):
+      </p>
+      <pre>
+        <code>{`export async function POST(req: Request) {
+  const { messages } = await req.json();
+  const encoder = new TextEncoder();
+
+  const body = new ReadableStream({
+    async start(controller) {
+      const send = (chunk: object) =>
+        controller.enqueue(encoder.encode(\`data: \${JSON.stringify(chunk)}\\n\\n\`));
+      for await (const text of generateReply(messages)) {
+        send({ type: "text-delta", textDelta: text }); // your model's output
+      }
+      send({ type: "finish", finishReason: "stop" });
+      controller.close();
+    },
   });
 
-  return (
-    <div>
-      {messages.map((msg, i) => (
-        <p key={i}>
-          <strong>{msg.role}:</strong> {msg.content}
-        </p>
-      ))}
-      <input
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-        placeholder="Say something..."
-      />
-      <button onClick={send}>Send</button>
-    </div>
-  );
+  return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 }`}</code>
       </pre>
-
-      <h2>Setting up a Provider</h2>
       <p>
-        CogniKit supports multiple providers out of the box. Configure your provider once and use it
-        throughout your application:
+        The protocol spec (<code>docs/protocol.md</code> in the repository) covers tool calls,
+        errors and retries, and has Express and FastAPI versions of this handler.
       </p>
 
-      <pre>
-        <code>{`import { createProvider } from "@cognikit/core";
-
-const openai = createProvider({
-  type: "openai",
-  apiKey: process.env.OPENAI_API_KEY,
-  defaultModel: "gpt-4o",
-});`}</code>
-      </pre>
-
-      <h2>Provider Configuration</h2>
-      <p>
-        Each provider supports its own set of models and configuration options. Pass your API key
-        via environment variables for security:
-      </p>
-
-      <pre>
-        <code>{`# .env
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-GOOGLE_API_KEY=...`}</code>
-      </pre>
-
-      <blockquote>
-        <p>
-          <strong>Security tip:</strong> Never expose your API keys in client-side code. Use
-          environment variables and proxy requests through your backend when needed.
-        </p>
-      </blockquote>
-
-      <h2>Streaming Responses</h2>
-      <p>
-        CogniKit is built from the ground up for streaming. Every response is delivered
-        token-by-token for a real-time experience:
-      </p>
-
-      <pre>
-        <code>{`import { stream } from "@cognikit/core";
-
-async function generateResponse(prompt: string) {
-  const response = await stream({
-    provider: openai,
-    messages: [{ role: "user", content: prompt }],
-  });
-
-  for await (const chunk of response) {
-    console.log(chunk.content); // Logged as it arrives
-  }
-}`}</code>
-      </pre>
-
-      <h2>Next Steps</h2>
+      <h2>Next steps</h2>
       <ul>
         <li>
-          Browse the{' '}
-          <button type="button" onClick={(e) => e.preventDefault()}>
-            Packages
-          </button>{' '}
-          overview to see all available modules.
+          Use <code>streamChat()</code> to iterate over chunks yourself, or <code>chatMachine</code>{' '}
+          to keep multi-turn conversation state.
         </li>
         <li>
-          Check out the <strong>Playground</strong> app for interactive examples.
-        </li>
-        <li>
-          Read the in-depth guides for advanced streaming, tool calling, and provider configuration.
+          A React <code>useChat</code> hook is the next package on the roadmap.
         </li>
       </ul>
     </article>

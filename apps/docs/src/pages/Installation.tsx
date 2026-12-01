@@ -98,19 +98,12 @@ export default function Installation() {
       </ul>
 
       <h2>Verifying Installation</h2>
-      <p>
-        Once installed, you can verify everything is working by importing and creating a provider:
-      </p>
+      <p>Once installed, check that the package resolves:</p>
 
       <pre>
-        <code>{`import { createProvider } from "@cognikit/core";
+        <code>{`import { VERSION } from "@cognikit/core";
 
-const provider = createProvider({
-  type: "openai",
-  apiKey: "sk-test-key",
-});
-
-console.log(provider.type); // "openai"`}</code>
+console.log(VERSION); // e.g. "0.1.3"`}</code>
       </pre>
 
       <blockquote>

@@ -17,7 +17,7 @@ export interface Annotation {
 
 /**
  * One piece of multi-modal input. For `image`/`file`, set either `url` or
- * base64 `data`; your backend translates to whatever the provider accepts.
+ * base64 `data`.
  */
 export type ContentPart =
   | { type: 'text'; text: string }
@@ -40,8 +40,8 @@ export interface Message {
   metadata?: Record<string, unknown>;
   /**
    * Reasoning/thinking blocks from the model. Send them back unchanged
-   * (including `signature`) on later turns — Anthropic requires this when
-   * extended thinking is combined with tool use.
+   * (including `signature`) on later turns; some models require that when
+   * reasoning is combined with tool use.
    */
   reasoning?: Array<{ text: string; signature?: string }>;
 }
@@ -89,9 +89,8 @@ export interface ToolResult {
 /**
  * Everything a stream can emit. Switch on `type` to narrow.
  *
- * Chunks that carry `index` belong to one completion choice/candidate when a
- * provider streams several (OpenAI `n`, Gemini `candidateCount`); it is
- * absent or `0` in the usual single-choice case.
+ * Chunks that carry `index` belong to one completion choice when the
+ * backend streams several; it is absent or `0` in the usual single-choice case.
  */
 export type StreamChunk =
   | TextDeltaChunk
@@ -115,12 +114,6 @@ export interface ToolCallDeltaChunk {
   type: 'tool-call-delta';
   toolCallId: ID;
   delta: string;
-  /**
-   * The provider's own slot key for the call (OpenAI `tool_calls[].index`,
-   * Anthropic block `index`). Used internally to map deltas to `toolCallId`;
-   * key off `toolCallId` instead.
-   */
-  providerIndex?: string;
   index?: number;
 }
 
@@ -128,8 +121,6 @@ export interface ToolCallDeltaChunk {
 export interface ToolCallChunk {
   type: 'tool-call';
   toolCall: ToolCall;
-  /** See `ToolCallDeltaChunk.providerIndex`. */
-  providerIndex?: string;
   index?: number;
 }
 
@@ -156,8 +147,8 @@ export interface FinishChunk {
 }
 
 /**
- * Anything else worth surfacing: provider info, retry notices
- * (`event: 'retry'`), or usage reported separately from the finish
+ * Anything else worth surfacing: model info, retry notices
+ * (`event: 'retry'`), or usage sent separately from the finish
  * (`event: 'usage'`).
  */
 export interface MetadataChunk {
@@ -170,8 +161,8 @@ export interface ReasoningDeltaChunk {
   type: 'reasoning-delta';
   textDelta: string;
   /**
-   * Set on the chunk that closes a reasoning block (Anthropic). Keep it with
-   * the block in `Message.reasoning` — see that field.
+   * Set on the chunk that closes a reasoning block, if the model signs its
+   * reasoning. Keep it with the block in `Message.reasoning`.
    */
   signature?: string;
   index?: number;
@@ -193,15 +184,7 @@ export interface ChatResponse {
   rawResponse?: unknown;
 }
 
-// Configuration
-
-/** Where to send requests. Your backend chooses the actual model provider. */
-export interface Provider {
-  /** Full URL of the chat endpoint. */
-  api: string;
-  headers?: Record<string, string>;
-  fetch?: typeof fetch;
-}
+// Request options
 
 /** Options for a chat request, shared by `streamChat()` and `runChat()`. */
 export interface ChatOptions {
@@ -234,20 +217,6 @@ export interface ChatOptions {
   stream?: boolean;
   headers?: Record<string, string>;
   abortSignal?: AbortSignal;
-}
-
-/** Callback-style streaming options, for framework bindings. */
-export interface StreamingOptions {
-  provider: Provider;
-  signal?: AbortSignal;
-  onChunk?: (chunk: StreamChunk) => void;
-  onError?: (error: Error) => void;
-  onFinish?: () => void;
-}
-
-/** A source of stream chunks, for framework bindings. */
-export interface StreamReader {
-  read(): AsyncIterable<StreamChunk>;
 }
 
 /** Lifecycle of a streaming request. */

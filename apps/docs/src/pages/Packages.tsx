@@ -4,7 +4,7 @@ const PACKAGES = [
     icon: 'C',
     status: 'Implemented',
     description:
-      'Types, streaming pipeline (SSE parsing, chunk decoding, provider adapters), retry, middleware, request dedup, and XState lifecycle state machines. Framework-agnostic — the foundation every other package builds on. No UI.',
+      'Talks to your own backend: sends the conversation, streams the reply as typed chunks (CogniKit protocol), assembles the final message, retries, and keeps multi-turn chat state. Framework-agnostic — the foundation every other package builds on. No UI.',
   },
   {
     name: '@cognikit/react',

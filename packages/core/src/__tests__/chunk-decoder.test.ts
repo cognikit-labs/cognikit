@@ -184,7 +184,7 @@ describe('readStreamChunks — error handling', () => {
     expect(chunks).toHaveLength(1);
     const error = chunks[0] as ErrorChunk;
     expect(error.type).toBe('error');
-    expect(error.code).toBe('UNKNOWN_FORMAT');
+    expect(error.code).toBe('INVALID_CHUNK');
   });
 
   it('silently ignores an unrecognized-but-well-formed type (forward-compatible)', async () => {
@@ -210,124 +210,5 @@ describe('readStreamChunks — error handling', () => {
     expect(chunks[0].type).toBe('text-delta');
     expect(chunks[1].type).toBe('error');
     expect(chunks[2].type).toBe('text-delta');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// OpenAI format auto-detection
-// ---------------------------------------------------------------------------
-
-describe('readStreamChunks — OpenAI format', () => {
-  it('auto-detects and decodes OpenAI text-delta stream', async () => {
-    const stream = chunksToStream([
-      'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}',
-      'data: {"id":"chatcmpl-2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":" World"},"finish_reason":null}]}',
-      'data: [DONE]',
-    ]);
-    const chunks = await collectStreamChunks(stream);
-
-    expect(chunks).toHaveLength(3);
-    expect(chunks[0].type).toBe('text-delta');
-    expect((chunks[0] as TextDeltaChunk).textDelta).toBe('Hello');
-    expect(chunks[1].type).toBe('text-delta');
-    expect(chunks[2].type).toBe('finish');
-    expect((chunks[2] as FinishChunk).finishReason).toBe('stop');
-  });
-
-  it('auto-detects and decodes OpenAI error', async () => {
-    const stream = chunksToStream([
-      'data: {"error":{"message":"Rate limit exceeded","type":"rate_limit"}}',
-    ]);
-    const chunks = await collectStreamChunks(stream);
-
-    expect(chunks).toHaveLength(1);
-    expect(chunks[0].type).toBe('error');
-    expect((chunks[0] as ErrorChunk).error).toBe('Rate limit exceeded');
-  });
-
-  it('auto-detects and decodes OpenAI finish with usage', async () => {
-    const stream = chunksToStream([
-      'data: {"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}',
-      'data: {"id":"2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}',
-    ]);
-    const chunks = await collectStreamChunks(stream);
-
-    expect(chunks).toHaveLength(2);
-    expect(chunks[0].type).toBe('text-delta');
-    expect((chunks[1] as FinishChunk).finishReason).toBe('stop');
-    expect((chunks[1] as FinishChunk).usage?.totalTokens).toBe(2);
-  });
-
-  it('maps role announcement to metadata chunk', async () => {
-    const stream = chunksToStream([
-      'data: {"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',
-      'data: {"id":"2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}',
-      'data: [DONE]',
-    ]);
-    const chunks = await collectStreamChunks(stream);
-
-    expect(chunks).toHaveLength(3);
-    expect(chunks[0].type).toBe('metadata');
-    expect(chunks[1].type).toBe('text-delta');
-    expect((chunks[1] as TextDeltaChunk).textDelta).toBe('Hi');
-    expect(chunks[2].type).toBe('finish');
-  });
-
-  it('decodes multiple parallel tool calls from a single OpenAI event', async () => {
-    const stream = chunksToStream([
-      'data: {"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[' +
-        '{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":""}},' +
-        '{"index":1,"id":"call_2","type":"function","function":{"name":"get_time","arguments":""}}' +
-        ']}}]}',
-    ]);
-    const chunks = await collectStreamChunks(stream);
-
-    expect(chunks).toHaveLength(2);
-    expect((chunks[0] as ToolCallChunk).toolCall.id).toBe('call_1');
-    expect((chunks[1] as ToolCallChunk).toolCall.id).toBe('call_2');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Tool call ID correlation across chunks (createToolCallIdResolver)
-// ---------------------------------------------------------------------------
-
-describe('readStreamChunks — tool call ID correlation', () => {
-  it('rewrites Anthropic tool-call-delta toolCallId to match the tool-call id', async () => {
-    // End-to-end proof of the fix: content_block_start's tool-call carries
-    // the real id ("toolu_1"); content_block_delta's tool-call-delta only
-    // carries the block index ("2") until the resolver rewrites it.
-    const stream = chunksToStream([
-      'event: content_block_start\n' +
-        'data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}}',
-      'event: content_block_delta\n' +
-        'data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\":\\"NYC\\"}"}}',
-    ]);
-    const chunks = await collectStreamChunks(stream);
-
-    const toolCall = chunks.find((c) => c.type === 'tool-call') as ToolCallChunk;
-    const toolCallDelta = chunks.find((c) => c.type === 'tool-call-delta') as ToolCallDeltaChunk;
-    expect(toolCall.toolCall.id).toBe('toolu_1');
-    expect(toolCallDelta.toolCallId).toBe('toolu_1');
-  });
-
-  it('correlates two concurrent Anthropic tool calls independently', async () => {
-    const stream = chunksToStream([
-      'event: content_block_start\n' +
-        'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_A","name":"a","input":{}}}',
-      'event: content_block_start\n' +
-        'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_B","name":"b","input":{}}}',
-      'event: content_block_delta\n' +
-        'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"b-args"}}',
-      'event: content_block_delta\n' +
-        'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"a-args"}}',
-    ]);
-    const chunks = await collectStreamChunks(stream);
-    const deltas = chunks.filter((c) => c.type === 'tool-call-delta') as ToolCallDeltaChunk[];
-
-    expect(deltas[0].toolCallId).toBe('toolu_B');
-    expect(deltas[0].delta).toBe('b-args');
-    expect(deltas[1].toolCallId).toBe('toolu_A');
-    expect(deltas[1].delta).toBe('a-args');
   });
 });

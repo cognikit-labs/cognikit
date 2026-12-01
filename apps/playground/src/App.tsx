@@ -42,7 +42,7 @@ export default function App() {
 
     // Simulate a streaming response
     const demoResponse =
-      'This is a demo response from the CogniKit Playground. In production, this would stream tokens from your configured AI provider using @cognikit/core and @cognikit/react.';
+      'This is a demo response from the CogniKit Playground. In production, this would stream tokens from your own backend using @cognikit/core and @cognikit/react.';
 
     let i = 0;
     const interval = setInterval(() => {
@@ -69,8 +69,7 @@ export default function App() {
         <div className="header-badge">Playground</div>
         <h1 className="header-title">CogniKit</h1>
         <p className="header-subtitle">
-          Experiment with CogniKit packages in real time. Test providers, hooks, and streaming
-          responses.
+          Experiment with CogniKit packages in real time. Test hooks and streaming responses.
         </p>
       </header>
 

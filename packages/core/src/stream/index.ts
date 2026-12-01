@@ -7,12 +7,7 @@ export {
   collectStreamChunks,
 } from './chunk-decoder.js';
 
-export type { StreamDecoder } from './adapters/index.js';
-export { decodeChunk } from './adapters/index.js';
-export { decodeOpenAIChunk } from './adapters/openai.js';
-export { decodeAnthropicChunk } from './adapters/anthropic.js';
-export { decodeGeminiChunk } from './adapters/gemini.js';
-export { decodeCogniKitChunk } from './adapters/cognikit.js';
+export { decodeChunk, decodeResponse } from './protocol.js';
 
 export type { RetryConfig, RetryableError } from './retry.js';
 export {

@@ -28,12 +28,8 @@ export type {
   // Usage & Completion
   CompletionUsage,
   ChatResponse,
-  // Provider & Configuration
-  Provider,
+  // Request options
   ChatOptions,
-  // Streaming Pipeline
-  StreamingOptions,
-  StreamReader,
   // State Machine Lifecycle
   StreamingState,
   ToolCallState,
@@ -50,20 +46,16 @@ export type {
   StreamMiddleware,
   RequestContext,
   RequestTransform,
-  StreamDecoder,
 } from './stream/index.js';
 export {
   // SSE parsing
   parseSSEStream,
-  // Chunk decoding + adapters
+  // Protocol decoding
   readStreamChunks,
   readStreamChunksWithCallback,
   collectStreamChunks,
   decodeChunk,
-  decodeOpenAIChunk,
-  decodeAnthropicChunk,
-  decodeGeminiChunk,
-  decodeCogniKitChunk,
+  decodeResponse,
   // Retry
   isRetryableError,
   calculateBackoff,

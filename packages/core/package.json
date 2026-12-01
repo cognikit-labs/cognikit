@@ -36,8 +36,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "size": "size-limit",
-    "clean": "rm -rf dist *.tsbuildinfo",
-    "fixtures:record": "tsx scripts/record-fixtures.ts"
+    "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
     "xstate": "^5.19.0"
@@ -48,7 +47,6 @@
     "@vitest/coverage-v8": "^3.2.7",
     "fast-check": "^3.23.2",
     "size-limit": "^11.1.4",
-    "tsx": "^4.19.2",
     "vitest": "^3.1.1"
   },
   "size-limit": [

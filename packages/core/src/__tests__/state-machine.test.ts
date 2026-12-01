@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createActor } from 'xstate';
 import { chatMachine } from '../state/chat-machine.js';
-import { streamMachine } from '../state/stream-machine.js';
 
 describe('chatMachine', () => {
   it('starts in idle state', () => {
@@ -170,49 +169,5 @@ describe('chatMachine — multi-turn and tool calls (regressions)', () => {
     expect(context.streamBuffer).toBe('');
     expect(context.error).toBeNull();
     expect(context.messages).toEqual([user1]);
-  });
-});
-
-describe('streamMachine', () => {
-  it('starts in idle', () => {
-    const actor = createActor(streamMachine);
-    actor.start();
-    expect(actor.getSnapshot().value).toBe('idle');
-  });
-
-  it('transitions idle → connecting on START', () => {
-    const actor = createActor(streamMachine);
-    actor.start();
-    actor.send({ type: 'START', streamId: 's1' });
-    expect(actor.getSnapshot().value).toBe('connecting');
-    expect(actor.getSnapshot().context.streamId).toBe('s1');
-  });
-
-  it('counts chunks', () => {
-    const actor = createActor(streamMachine);
-    actor.start();
-    actor.send({ type: 'START', streamId: 's1' });
-    actor.send({ type: 'CHUNK' });
-    actor.send({ type: 'CHUNK' });
-    actor.send({ type: 'CHUNK' });
-    expect(actor.getSnapshot().context.chunkCount).toBe(3);
-  });
-
-  it('transitions to done on COMPLETE', () => {
-    const actor = createActor(streamMachine);
-    actor.start();
-    actor.send({ type: 'START', streamId: 's1' });
-    actor.send({ type: 'COMPLETE' });
-    expect(actor.getSnapshot().value).toBe('done');
-  });
-
-  it('RESET returns to idle', () => {
-    const actor = createActor(streamMachine);
-    actor.start();
-    actor.send({ type: 'START', streamId: 's1' });
-    actor.send({ type: 'COMPLETE' });
-    actor.send({ type: 'RESET' });
-    expect(actor.getSnapshot().value).toBe('idle');
-    expect(actor.getSnapshot().context.chunkCount).toBe(0);
   });
 });

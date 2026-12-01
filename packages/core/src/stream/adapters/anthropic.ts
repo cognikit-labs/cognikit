@@ -1,10 +1,4 @@
-/**
- * Anthropic Messages API stream adapter.
- *
- * Anthropic uses named SSE events (`event: message_start`, etc.) with
- * JSON payloads in the `data` field. This adapter maps those events
- * into CogniKit's StreamChunk discriminated union.
- */
+/** Anthropic Messages stream → chunks. Anthropic names every event (`event: message_start`, …). */
 
 import type { CompletionUsage, FinishChunk, StreamChunk } from '../../types.js';
 import type { SSEEvent } from '../sse-parser.js';
@@ -35,7 +29,6 @@ export function mapUsage(raw: unknown): CompletionUsage | undefined {
 }
 
 export function decodeAnthropicChunk(event: SSEEvent): StreamChunk[] | null {
-  // Detect Anthropic format by SSE event type or data type
   const sseEventType = event.event || '';
 
   let payload: Record<string, unknown>;
@@ -47,8 +40,7 @@ export function decodeAnthropicChunk(event: SSEEvent): StreamChunk[] | null {
 
   const dataType = payload.type as string | undefined;
 
-  // Detect Anthropic by SSE event type only (not data type, which overlaps
-  // with CogniKit's protocol). Anthropic always uses named SSE events.
+  // Detect by the SSE event name: the payload's `type` overlaps with CogniKit's format.
   if (
     !sseEventType.startsWith('message_') &&
     !sseEventType.startsWith('content_block_') &&
@@ -58,12 +50,7 @@ export function decodeAnthropicChunk(event: SSEEvent): StreamChunk[] | null {
     return null;
   }
 
-  // ---- Handle by event type (most reliable) ----
-  // From here on, the event is recognized as Anthropic's protocol — every
-  // branch returns an array (possibly empty), never `null`, since `null`
-  // would incorrectly let the next adapter try to reparse a
-  // recognized-but-uninteresting Anthropic event (pings, block-stop
-  // markers, etc.) as some other provider's format.
+  // From here the event is Anthropic's, so never return `null`.
 
   switch (sseEventType || dataType) {
     case 'message_start': {
@@ -94,10 +81,8 @@ export function decodeAnthropicChunk(event: SSEEvent): StreamChunk[] | null {
       }
 
       if (block.type === 'tool_use') {
-        // When streaming, Anthropic always sends `input: {}` here and then
-        // the real arguments via `input_json_delta`. Emitting "{}" as the
-        // initial arguments would make the concatenated result invalid
-        // JSON (`{}{"city":"Paris"}`), so start empty in that case.
+        // Streams send `input: {}` here and the real arguments as deltas;
+        // starting from "{}" would make the joined arguments invalid JSON.
         const input = block.input;
         const hasInput =
           input !== undefined &&
@@ -119,8 +104,7 @@ export function decodeAnthropicChunk(event: SSEEvent): StreamChunk[] | null {
         ];
       }
 
-      // Unhandled block type (e.g. a future addition we don't map yet) —
-      // recognized as Anthropic, just nothing to emit for it.
+      // A block type we don't map.
       return [];
     }
 

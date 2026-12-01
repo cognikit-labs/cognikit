@@ -1,15 +1,4 @@
-/**
- * Google Gemini API stream adapter.
- *
- * Gemini returns SSE events where each data line is a JSON object
- * with a `candidates` array. Each candidate contains `content.parts[]`
- * with text or other content types.
- *
- * A single event can carry multiple candidates (multiple requested
- * completions) and a candidate's parts can carry multiple concurrent
- * function calls — this adapter loops both and can return multiple
- * StreamChunks per event.
- */
+/** Gemini stream → chunks. One event can hold several candidates, each with several parts. */
 
 import type { CompletionUsage, FinishChunk, StreamChunk } from '../../types.js';
 import type { SSEEvent } from '../sse-parser.js';
@@ -39,7 +28,6 @@ export function mapUsage(raw: unknown): CompletionUsage | undefined {
   return { promptTokens: prompt, completionTokens: candidates, totalTokens: total };
 }
 
-/** Decode a single candidate into zero or more StreamChunks. */
 function decodeCandidate(
   candidate: Record<string, unknown>,
   usage: CompletionUsage | undefined,
@@ -48,9 +36,8 @@ function decodeCandidate(
   const content = candidate.content as Record<string, unknown> | undefined;
   const parts = content?.parts as Array<Record<string, unknown>> | undefined;
 
-  // Gemini routinely puts the final text (or a function call) in the same
-  // event as `finishReason` — decode the parts first, then append the
-  // finish, so the last piece of output isn't dropped.
+  // The last event often carries text or a function call along with
+  // `finishReason`: decode the parts first, then add the finish.
   const chunks: StreamChunk[] = [];
   let hasFunctionCall = false;
 
@@ -72,9 +59,7 @@ function decodeCandidate(
         const name = String(fc.name ?? 'gemini-tool');
         chunks.push({
           type: 'tool-call',
-          // Gemini's streaming API doesn't expose a native call id — this
-          // key is synthesized purely for CogniKit-internal correlation
-          // within this one stream and has no server-side meaning.
+          // Gemini has no call ids; this one is made up and only unique within the stream.
           toolCall: {
             id: `gemini-c${index ?? 0}-p${partIndex}-${name}`,
             type: 'function',
@@ -88,8 +73,7 @@ function decodeCandidate(
 
   const mapped = mapFinishReason(candidate.finishReason as string | undefined);
   if (mapped) {
-    // Gemini reports a function-call turn as plain `STOP`; surface it as
-    // `tool-calls` so tool loops can rely on the finish reason.
+    // Gemini reports a function-call turn as plain `STOP`.
     const finishReason = mapped === 'stop' && hasFunctionCall ? 'tool-calls' : mapped;
     chunks.push({ type: 'finish', finishReason, usage, index });
     return { chunks, finished: true };
@@ -121,9 +105,7 @@ export function decodeGeminiChunk(event: SSEEvent): StreamChunk[] | null {
     if (finished) anyFinished = true;
   }
 
-  // Usage sometimes arrives on its own, before any candidate has finished
-  // (e.g. an interim usage-only update) — surface it once per event rather
-  // than attaching it to every candidate's chunks.
+  // A usage-only update: emit it once as a usage event.
   if (usage && !anyFinished && results.length === 0) {
     results.push({ type: 'metadata', metadata: { event: 'usage', usage } });
   }

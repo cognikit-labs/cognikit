@@ -1,13 +1,7 @@
 /**
- * OpenAI-compatible stream adapter.
- *
- * Decodes OpenAI Chat Completions API stream chunks into CogniKit's
- * StreamChunk discriminated union. Also works with any API that uses
- * the same format (OpenCode, Groq, Together, vLLM, etc.).
- *
- * A single SSE event can carry more than one choice (the `n` parameter)
- * and more than one concurrent tool call (parallel function calling) — this
- * adapter loops both and can return multiple StreamChunks per event.
+ * OpenAI Chat Completions stream → chunks. Also covers compatible APIs
+ * (Groq, Together, vLLM, OpenCode, …). One event can hold several choices
+ * (`n`) and several parallel tool calls.
  */
 
 import type { CompletionUsage, FinishChunk, StreamChunk } from '../../types.js';
@@ -39,7 +33,6 @@ export function mapUsage(raw: unknown): CompletionUsage | undefined {
   };
 }
 
-/** Decode a single choice's delta into zero or more StreamChunks. */
 function decodeChoice(choice: Record<string, unknown>, usage: unknown): StreamChunk[] {
   const results: StreamChunk[] = [];
   const index = typeof choice.index === 'number' ? choice.index : undefined;
@@ -107,7 +100,6 @@ function decodeChoice(choice: Record<string, unknown>, usage: unknown): StreamCh
 }
 
 export function decodeOpenAIChunk(event: SSEEvent): StreamChunk[] | null {
-  // [DONE] sentinel
   if (event.data.trim() === '[DONE]') {
     return [{ type: 'finish', finishReason: 'stop' }];
   }
@@ -125,9 +117,7 @@ export function decodeOpenAIChunk(event: SSEEvent): StreamChunk[] | null {
     ];
   }
 
-  // Top-level API error — detect before format check since OpenAI
-  // error responses don't include object/choices fields.
-  // Only match if error is an object (CogniKit format uses string error messages).
+  // An API error object (CogniKit's format uses a string `error` instead).
   if (typeof payload.error === 'object' && payload.error !== null) {
     const err = payload.error as Record<string, unknown>;
     return [
@@ -139,11 +129,10 @@ export function decodeOpenAIChunk(event: SSEEvent): StreamChunk[] | null {
     ];
   }
 
-  // Detect format by known fields — return null to let next adapter try
   const isOpenAI = payload.object === 'chat.completion.chunk' || Array.isArray(payload.choices);
   if (!isOpenAI) return null;
 
-  // OpenCode-specific metadata (cost, usage) — emitted before choices processing
+  // OpenCode's cost/usage event.
   if (payload['x-opencode-type']) {
     return [
       {
@@ -169,10 +158,7 @@ export function decodeOpenAIChunk(event: SSEEvent): StreamChunk[] | null {
   const choices = payload.choices as Array<Record<string, unknown>> | undefined;
   if (!choices?.length) {
     const { object: _obj, choices: _ch, ...rest } = payload;
-    // `stream_options: { include_usage: true }` sends usage in a final event
-    // with an empty `choices` array, after the finish chunk. Tag it with
-    // `event: 'usage'` (the same convention the Gemini adapter uses) so
-    // runChat()/chatMachine can pick it up.
+    // `include_usage` sends usage last, in an event with no choices.
     const usage = mapUsage(payload.usage);
     if (usage) {
       return [{ type: 'metadata', metadata: { ...rest, event: 'usage', usage } }];

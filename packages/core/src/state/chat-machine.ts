@@ -1,24 +1,8 @@
 /**
- * Chat lifecycle state machine.
- *
- * Tracks the state of a chat conversation request through its full lifecycle:
- * idle → connecting → streaming → done | error | aborted.
- *
- * Built with XState v5 for type-safe, predictable state transitions.
- *
- * This machine is the intended state store for framework bindings (e.g. a future
- * `@cognikit/react` `useChat` hook) that need full lifecycle state — loading,
- * error, and retry — beyond a single request/response. A consumer drives it by
- * dispatching `SEND`/`CHUNK`/`DONE`/`ERROR`/`ABORT` events while iterating
- * `streamChat()`.
- *
- * `runChat()` (see `../stream/pipeline.ts`) independently accumulates streamed
- * text in a local closure purely to build its own `ChatResponse` return value —
- * that is an implementation detail of its Promise-based, non-framework
- * convenience API, not a second copy of this machine's state. The two are
- * intentionally not unified: `runChat()` stays usable without depending on
- * `xstate`-driven state, and this machine stays the richer option for stateful
- * UI consumers. Don't try to merge them.
+ * Chat state for UI bindings (the planned `useChat`): drive it by sending
+ * `SEND`, then `CHUNK` for each chunk from `streamChat()`, then `DONE`,
+ * `ERROR` or `ABORT`. `runChat()` doesn't use it — it's the simpler
+ * promise API for non-UI code.
  */
 
 import { assign, createMachine } from 'xstate';
@@ -31,40 +15,24 @@ import {
 } from '../stream/accumulate.js';
 import type { FinishChunk, Message, StreamChunk, ToolCall } from '../types.js';
 
-// ---------------------------------------------------------------------------
-// Context
-// ---------------------------------------------------------------------------
-
-/** The machine's extended state (data). */
 export interface ChatMachineContext {
   /**
    * The conversation: the messages passed with `SEND`, plus the assistant
    * reply, which is appended when the response completes (`DONE`).
    */
   messages: Message[];
-  /** Error message if the request failed. */
   error: string | null;
-  /** Accumulated text content from the current streaming response. */
+  /** Answer text of the response in progress. */
   streamBuffer: string;
-  /** Accumulated reasoning/thinking text from the current streaming response. */
+  /** Reasoning text of the response in progress, for display. */
   reasoningBuffer: string;
-  /**
-   * Reasoning blocks from the current response, with Anthropic's
-   * `signature` preserved — what gets stored on the committed message's
-   * `reasoning` field. `reasoningBuffer` is the same text, flattened, for display.
-   */
+  /** Reasoning blocks with their signatures — what the reply message stores. */
   reasoning: Array<{ text: string; signature?: string }>;
-  /** Tool calls from the current response, with arguments assembled from deltas. */
+  /** Tool calls so far, arguments assembled from deltas. */
   toolCalls: ToolCall[];
-  /** Usage stats from the finish chunk (or a separate usage event). */
   usage: FinishChunk['usage'];
 }
 
-// ---------------------------------------------------------------------------
-// Events
-// ---------------------------------------------------------------------------
-
-/** Events the chat machine responds to. */
 export type ChatMachineEvent =
   | { type: 'SEND'; messages: Message[] }
   | { type: 'CHUNK'; chunk: StreamChunk }
@@ -73,10 +41,6 @@ export type ChatMachineEvent =
   | { type: 'ABORT' }
   | { type: 'RETRY' }
   | { type: 'RESET' };
-
-// ---------------------------------------------------------------------------
-// Machine
-// ---------------------------------------------------------------------------
 
 /** Context for a fresh response (everything except the conversation). */
 const EMPTY_RESPONSE = {
@@ -102,12 +66,9 @@ const EMPTY_RESPONSE = {
  *   any state but connecting/streaming ──RESET──► idle
  * ```
  *
- * No state is `final`: a final top-level state would stop the actor, so it
- * could never take another turn. One actor drives a whole conversation —
- * send `SEND` with the full message history (typically
- * `[...snapshot.context.messages, newUserMessage]`) for each turn. On
- * `DONE`, the assistant reply (text, tool calls, reasoning) is appended to
- * `messages`.
+ * One actor serves the whole conversation: each turn, `SEND` the full
+ * history (`[...context.messages, newUserMessage]`); on `DONE` the reply is
+ * appended to `messages`. No state is `final` — that would stop the actor.
  */
 export const chatMachine = createMachine({
   types: {} as {
@@ -167,10 +128,7 @@ export const chatMachine = createMachine({
       },
     },
 
-    /**
-     * The user cancelled the request. The partial response stays in the
-     * buffers (not committed to `messages`) so the UI can still show it.
-     */
+    /** Cancelled. The partial reply stays in the buffers, not in `messages`. */
     aborted: {
       on: {
         SEND: { target: 'connecting', actions: 'startRequest' },
@@ -195,12 +153,7 @@ export const chatMachine = createMachine({
       if (event.type !== 'CHUNK') return {};
       const chunk = event.chunk;
 
-      // Known limitation (mirrors runChat(), see pipeline.ts): this
-      // accumulates text-delta chunks regardless of `chunk.index`, so a
-      // request with multiple completion choices/candidates (n > 1) will
-      // interleave their text into one garbled streamBuffer. This machine
-      // is a single-response state store; multi-candidate consumers should
-      // read streamChat()'s raw, index-tagged chunks directly instead.
+      // Single-choice only: text from several choices (n > 1) would interleave.
       return {
         streamBuffer:
           chunk.type === 'text-delta'

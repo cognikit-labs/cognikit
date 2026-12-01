@@ -21,7 +21,7 @@ pnpm add @cognikit/core
 - **Automatic retry** - Exponential backoff with full jitter, `Retry-After` header support, configurable predicates
 - **Middleware system** - Intercept and transform requests, chunks, and errors
 - **Request deduplication** - In-flight caching prevents duplicate API calls
-- **State machines** - XState v5 machines for chat and stream lifecycles
+- **State machine** - XState v5 `chatMachine` for multi-turn chat state
 - **Zero UI dependencies** - Runs in Node.js, Deno, Cloudflare Workers, browsers, anywhere
 
 ---
@@ -238,10 +238,10 @@ await Promise.all([
 
 ### State Machines
 
-XState v5 machines for predictable state management:
+An XState v5 machine that holds chat state across turns:
 
 ```ts
-import { chatMachine, streamMachine } from '@cognikit/core';
+import { chatMachine } from '@cognikit/core';
 import { createActor } from 'xstate';
 
 const actor = createActor(chatMachine);
@@ -432,7 +432,6 @@ const allChunks = await collectStreamChunks(response.body!);
 | Export | Description |
 |--------|-------------|
 | `chatMachine` | XState v5 machine: idle → connecting → streaming → done/error/aborted |
-| `streamMachine` | XState v5 machine for raw streaming lifecycle |
 
 ---
 

@@ -1,9 +1,4 @@
-/**
- * CogniKit native non-streaming response adapter.
- *
- * The native non-streaming response body mirrors `ChatResponse`'s shape:
- * `{ message: { content, toolCalls? }, finishReason?, usage? }`.
- */
+/** CogniKit's own non-streaming body, `{ message: { content, toolCalls? }, finishReason?, usage? }` → stream chunks. */
 
 import type { FinishChunk, StreamChunk, ToolCall } from '../../../types.js';
 

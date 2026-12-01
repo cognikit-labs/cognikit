@@ -1,15 +1,7 @@
 /**
- * Adapter registry — auto-detects stream format and routes to the
- * appropriate decoder.
- *
- * Adapters are tried in order. The first adapter that recognizes the event
- * wins. Each adapter handles its own JSON parsing and returns:
- * - `null` — "not my format, let the next adapter try"
- * - `[]` — "recognized my format, deliberately nothing to emit" (e.g. a
- *   keepalive, a ping, or a content-block-stop marker)
- * - `[chunk, ...]` — one or more StreamChunks decoded from this one event
- *   (a single SSE event can carry multiple chunks, e.g. parallel tool calls
- *   or multiple completion choices in one payload)
+ * Adapter registry. Each event is offered to the adapters in order; the
+ * first to recognize it wins. An adapter returns `null` (not my format),
+ * `[]` (mine, nothing to emit — e.g. a ping), or one or more chunks.
  */
 
 import type { StreamChunk } from '../../types.js';
@@ -19,10 +11,9 @@ import { decodeCogniKitChunk } from './cognikit.js';
 import { decodeGeminiChunk } from './gemini.js';
 import { decodeOpenAIChunk } from './openai.js';
 
-/** A decoder maps a parsed SSE event to zero or more StreamChunks, or null to skip. */
+/** Maps an SSE event to chunks, or `null` if the format isn't its own. */
 export type StreamDecoder = (event: SSEEvent) => StreamChunk[] | null;
 
-/** Registered adapters tried in priority order. */
 const ADAPTERS: StreamDecoder[] = [
   decodeOpenAIChunk,
   decodeAnthropicChunk,
@@ -30,15 +21,7 @@ const ADAPTERS: StreamDecoder[] = [
   decodeCogniKitChunk,
 ];
 
-/**
- * Decode an SSE event into zero or more StreamChunks using the adapter registry.
- *
- * Adapters are tried in registration order. The first adapter that
- * recognizes the event (returns non-`null`) wins — including when it
- * recognizes the event but has nothing to emit (`[]`). If no adapter
- * recognizes the event at all, a single error chunk is returned (the
- * stream never crashes from unknown formats).
- */
+/** Decode one SSE event. An event no adapter recognizes becomes an `UNKNOWN_FORMAT` error chunk. */
 export function decodeChunk(event: SSEEvent): StreamChunk[] {
   for (const adapter of ADAPTERS) {
     try {

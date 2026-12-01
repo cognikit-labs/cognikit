@@ -1,13 +1,8 @@
 /**
- * Streaming pipeline — the complete request lifecycle.
- *
- * Orchestrates the full streaming flow:
- *   1. Build the HTTP request (headers, body, auth, signal)
- *   2. Execute fetch with automatic retry + backoff
- *   3. Validate the response
- *   4. Pipe the ReadableStream through the SSE parser / chunk decoder
- *   5. Apply middleware for request/chunk/error interception
- *   6. Deduplicate concurrent identical requests
+ * The request lifecycle: build the body, apply request middleware, fetch,
+ * check the status, decode the stream (or JSON body), apply chunk
+ * middleware, and retry transient failures. `streamChat()` yields chunks;
+ * `runChat()` wraps it and resolves with the finished message.
  */
 
 import { defaultDedupKey } from '../dedup.js';
@@ -47,23 +42,14 @@ import {
 } from './retry.js';
 import type { RetryConfig, RetryableError } from './retry.js';
 
-// ---------------------------------------------------------------------------
-// Pipeline options (extends ChatOptions with optional retry config)
-// ---------------------------------------------------------------------------
-
-/** Full streaming pipeline configuration. */
+/** `ChatOptions` plus pipeline-only settings. */
 export interface StreamPipelineOptions extends ChatOptions {
-  /** Retry configuration for transient failures. Pass `false` to disable. */
+  /** Pass `false` to disable retries. */
   retry?: RetryConfig | false;
-  /** Middleware to intercept requests, chunks, and errors. */
   middleware?: StreamMiddleware[];
-  /** Dedup cache for preventing duplicate concurrent requests. */
+  /** Share one in-flight request between identical concurrent calls. */
   dedupCache?: ReturnType<typeof import('../dedup.js').createDedupCache>;
 }
-
-// ---------------------------------------------------------------------------
-// Request building
-// ---------------------------------------------------------------------------
 
 function buildRequestBody(options: StreamPipelineOptions): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -99,17 +85,13 @@ function serializeMessage(msg: Message): Record<string, unknown> {
       tool_call_id: tr.toolCallId,
       tool_name: tr.toolName,
       result: tr.result,
-      // The model needs to know a tool call failed (and why) to have any
-      // chance of recovering — previously `tr.error` was dropped entirely,
-      // since an Error instance JSON-stringifies to `{}` by default.
+      // An Error serializes to `{}`, so send its message explicitly.
       is_error: Boolean(tr.error),
       error: tr.error ? { message: tr.error.message, name: tr.error.name } : undefined,
     }));
   }
   if (msg.metadata) serialized.metadata = msg.metadata;
-  // Forwarded verbatim — the backend is responsible for translating this
-  // into the target provider's native reasoning/thinking block shape (e.g.
-  // Anthropic's `thinking` content blocks with their `signature` field).
+  // The backend maps this to the provider's thinking-block format.
   if (msg.reasoning?.length) serialized.reasoning = msg.reasoning;
   return serialized;
 }
@@ -118,10 +100,6 @@ function buildHeaders(options: StreamPipelineOptions): Record<string, string> {
   const accept = options.stream === false ? 'application/json' : 'text/event-stream';
   return { 'Content-Type': 'application/json', Accept: accept, ...options.headers };
 }
-
-// ---------------------------------------------------------------------------
-// Response validation
-// ---------------------------------------------------------------------------
 
 async function validateResponse(response: Response): Promise<void> {
   if (response.ok) return;
@@ -135,15 +113,10 @@ async function validateResponse(response: Response): Promise<void> {
   throw errorFromResponse(response, body);
 }
 
-// ---------------------------------------------------------------------------
-// Pipeline execution (internal, no retry)
-// ---------------------------------------------------------------------------
-
 async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<StreamChunk> {
   const body = buildRequestBody(options);
   const headers = buildHeaders(options);
 
-  // Apply request middleware before fetch
   const mw = options.middleware;
   let api = options.api;
   let init: RequestInit = {
@@ -167,10 +140,7 @@ async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<S
   await validateResponse(response);
 
   if (options.stream === false) {
-    // Non-streaming: the StreamChunk contract stays uniform regardless of
-    // transport — decode the complete JSON body into the same chunk shapes
-    // a streaming response would have produced, delivered in one batch
-    // rather than incrementally.
+    // Same chunks as a stream would give, all at once.
     const json = (await response.json()) as Record<string, unknown>;
     for (const chunk of decodeResponse(json)) {
       yield chunk;
@@ -187,10 +157,10 @@ async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<S
   }
 }
 
-// ---------------------------------------------------------------------------
-// Public API: streamChat
-// ---------------------------------------------------------------------------
-
+/**
+ * Send a chat request and yield its chunks as they arrive. Errors are
+ * yielded as `error` chunks; the generator itself does not throw.
+ */
 export async function* streamChat(options: StreamPipelineOptions): AsyncGenerator<StreamChunk> {
   const retryConfig: RetryConfig | false =
     options.retry === false ? false : { ...DEFAULT_RETRY_CONFIG, ...options.retry };
@@ -198,7 +168,6 @@ export async function* streamChat(options: StreamPipelineOptions): AsyncGenerato
   const maxRetries = retryConfig ? (retryConfig.maxRetries ?? DEFAULT_RETRY_CONFIG.maxRetries) : 0;
   const mw = options.middleware;
 
-  // Deduplication: if a cache is provided, delegate to it
   if (options.dedupCache) {
     const key = defaultDedupKey(options);
     yield* options.dedupCache.deduplicate(key, () =>
@@ -211,16 +180,10 @@ export async function* streamChat(options: StreamPipelineOptions): AsyncGenerato
 }
 
 /**
- * Core streaming logic (extracted so dedup can delegate to it).
- *
- * Retries only happen while nothing but `metadata` has reached the
- * consumer. A retry re-runs `executeRequest` (a fresh `fetch`) from the
- * start — there's no standardized resume-cursor/replay contract across
- * providers — so retrying after text or tool-call chunks were already
- * yielded would replay them and the consumer would see duplicated output.
- * Once output has been yielded, a failure ends the stream with a
- * `STREAM_INTERRUPTED` error chunk instead. See the README's "Known
- * Limitations" section.
+ * Run the request with retries. Retries happen only while nothing but
+ * `metadata` has been yielded: a retry restarts from scratch, so retrying
+ * after output would repeat it. A failure after output ends the stream with
+ * a `STREAM_INTERRUPTED` error chunk instead.
  */
 async function* streamCore(
   options: StreamPipelineOptions,
@@ -236,7 +199,6 @@ async function* streamCore(
       let hadFinish = false;
 
       for await (let chunk of executeRequest(options)) {
-        // Apply chunk middleware
         if (mw?.length) {
           const transformed = applyChunkMiddleware(mw, chunk);
           if (transformed === null) continue; // filtered out
@@ -258,7 +220,6 @@ async function* streamCore(
 
       return;
     } catch (err) {
-      // Apply error middleware
       if (mw?.length) {
         const recovered = applyErrorMiddleware(
           mw,
@@ -325,23 +286,10 @@ async function* streamCore(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Public API: runChat (push-based)
-// ---------------------------------------------------------------------------
-
 /**
- * Known limitation: `runChat()` accumulates `text-delta` chunks into a
- * single `content` string regardless of their `index` (see
- * `TextDeltaChunk.index` in types.ts). This is correct and sufficient for
- * the common single-completion case, but if a request produces multiple
- * completion choices/candidates (e.g. OpenAI's `n` parameter), text from
- * different candidates will interleave into one garbled string.
- *
- * `runChat()` is a single-response, non-framework convenience API — it is
- * not intended for `n > 1`. Consumers who need multiple candidates should
- * use `streamChat()` directly and group its raw, `index`-tagged chunks
- * themselves. The same limitation applies to `chatMachine`'s `streamBuffer`
- * (see state/chat-machine.ts).
+ * `streamChat()` options plus callbacks. `runChat()` builds a single reply:
+ * with several choices (`n > 1`) their text would interleave — use
+ * `streamChat()` and group chunks by `index` for that.
  */
 export interface RunChatOptions extends StreamPipelineOptions {
   onChunk?: (chunk: StreamChunk) => void;
@@ -349,6 +297,10 @@ export interface RunChatOptions extends StreamPipelineOptions {
   onError?: (error: Error) => void;
 }
 
+/**
+ * Send a chat request; `done` resolves with the assembled reply (text, tool
+ * calls, reasoning, usage) or rejects on error. `abort()` cancels it.
+ */
 export function runChat(options: RunChatOptions): {
   abort: () => void;
   done: Promise<ChatResponse>;
@@ -382,8 +334,7 @@ export function runChat(options: RunChatOptions): {
         if (chunk.type === 'finish') {
           finishReason = chunk.finishReason;
         }
-        // Keep the last usage actually reported — a finish chunk without
-        // usage must not wipe usage from an earlier/later usage event.
+        // A finish without usage must not wipe usage reported separately.
         usage = usageFromChunk(chunk) ?? usage;
         options.onChunk?.(chunk);
       }

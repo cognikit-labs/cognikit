@@ -1,9 +1,4 @@
-/**
- * CogniKit native protocol adapter.
- *
- * Decodes SSE events that follow CogniKit's own streaming protocol
- * (the `type`-based discriminated union).
- */
+/** CogniKit's own stream format: each event's data is a `StreamChunk` as JSON. */
 
 import type {
   CompletionUsage,
@@ -102,9 +97,7 @@ export function decodeCogniKitChunk(event: SSEEvent): StreamChunk[] | null {
       ];
 
     default:
-      // Recognized as CogniKit's protocol (has a string `type`), just an
-      // event type this build doesn't know about yet — forward-compatible
-      // no-op rather than an error or a reparse-as-something-else attempt.
+      // A chunk type this version doesn't know: skip it.
       return [];
   }
 }

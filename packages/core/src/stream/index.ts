@@ -1,5 +1,3 @@
-// Stream module — SSE parsing, chunk decoding, retry, pipeline, and adapters
-
 export type { SSEEvent } from './sse-parser.js';
 export { parseSSEStream } from './sse-parser.js';
 

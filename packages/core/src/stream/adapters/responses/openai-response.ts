@@ -1,11 +1,4 @@
-/**
- * OpenAI-compatible non-streaming response adapter.
- *
- * Decodes a complete OpenAI Chat Completions response body (not a stream)
- * into the same `StreamChunk[]` shape the streaming adapter produces, so
- * `streamChat()`/`runChat()` behave identically regardless of transport —
- * see `stream/pipeline.ts`'s `executeRequest`.
- */
+/** OpenAI-compatible non-streaming response → stream chunks. */
 
 import type { StreamChunk, ToolCall } from '../../../types.js';
 import { mapFinishReason, mapUsage } from '../openai.js';

@@ -1,11 +1,6 @@
-// @cognikit/core - Core types, streaming primitives, and utilities
-// for the CogniKit ecosystem.
+// Public API of @cognikit/core.
 
 export const VERSION = '0.1.3';
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export type {
   // Primitives
@@ -46,10 +41,6 @@ export type {
 
 export { getTextContent } from './content.js';
 
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
-
 export type {
   SSEEvent,
   RetryConfig,
@@ -88,14 +79,8 @@ export {
   defaultDedupKey,
 } from './stream/index.js';
 
-// ---------------------------------------------------------------------------
-// State Machines
-// ---------------------------------------------------------------------------
-
 export type {
   ChatMachineContext,
   ChatMachineEvent,
-  StreamMachineContext,
-  StreamMachineEvent,
 } from './state/index.js';
-export { chatMachine, streamMachine } from './state/index.js';
+export { chatMachine } from './state/index.js';

@@ -1,9 +1,4 @@
-/**
- * Anthropic Messages API non-streaming response adapter.
- *
- * Decodes a complete Anthropic Messages response body (not a stream) into
- * the same `StreamChunk[]` shape the streaming adapter produces.
- */
+/** Anthropic Messages non-streaming response → stream chunks. */
 
 import type { StreamChunk } from '../../../types.js';
 import { mapStopReason, mapUsage } from '../anthropic.js';

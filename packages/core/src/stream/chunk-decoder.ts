@@ -1,14 +1,7 @@
 /**
- * CogniKit stream chunk decoder.
- *
- * Maps raw SSE events into the typed StreamChunk discriminated union
- * using the adapter registry. Provider formats (OpenAI, CogniKit) are
- * auto-detected — no configuration needed.
- *
- * Key responsibilities:
- * 1. Delegate SSE events to the adapter registry
- * 2. Yield error chunks for unrecognized formats (without crashing the stream)
- * 3. Support AbortSignal for mid-stream cancellation
+ * SSE events in, typed `StreamChunk`s out. Each event goes through the
+ * provider adapters (auto-detected), then through per-stream fix-ups that
+ * need state across events.
  */
 
 import type { CompletionUsage, StreamChunk } from '../types.js';
@@ -17,18 +10,10 @@ import { parseSSEStream } from './sse-parser.js';
 import type { SSEEvent } from './sse-parser.js';
 
 /**
- * Some providers only send a tool call's real `id` on the first chunk of
- * that call; subsequent argument-delta chunks carry only a provider-local
- * correlation key (`providerIndex` — e.g. OpenAI's `tool_calls[].index`,
- * Anthropic's content block `index`). Adapters are stateless, per-event
- * functions shared across all concurrent streams, so this resolution can't
- * live inside them — a module-level map would leak correlation state
- * across unrelated simultaneous chats.
- *
- * This resolver is instantiated once per `readStreamChunks()` call (i.e.
- * once per HTTP response stream, matching `ParserState`'s per-stream
- * lifetime in `sse-parser.ts`) and rewrites `tool-call-delta` chunks to use
- * the real id captured from the corresponding `tool-call` chunk.
+ * Rewrite `tool-call-delta` ids to the real call id. Some providers send the
+ * id only on a call's first chunk; later deltas carry just a slot key
+ * (`providerIndex`). This lives here, one per stream, because adapters are
+ * stateless and shared by all concurrent streams.
  */
 function createToolCallIdResolver(): (chunks: StreamChunk[]) => StreamChunk[] {
   const idByProviderIndex = new Map<string, string>();
@@ -49,18 +34,11 @@ function createToolCallIdResolver(): (chunks: StreamChunk[]) => StreamChunk[] {
 }
 
 /**
- * Per-stream fixes that need state across events (same lifetime as the
- * tool-call id resolver above):
- *
- * - OpenAI-style streams send a `finish` chunk (with the real
- *   `finish_reason`) and then a `[DONE]` sentinel, which the OpenAI adapter
- *   also decodes as a `finish` (it's the only finish for servers that never
- *   send a `finish_reason`). When a finish was already seen, the `[DONE]`
- *   one is dropped — otherwise its generic `'stop'` overwrites the real
- *   reason (e.g. `'tool-calls'`) in consumers that keep the last finish.
- * - Anthropic reports input tokens in `message_start` and (usually) only
- *   output tokens in `message_delta`. The input-token count from
- *   `message_start` is merged into the finish chunk's usage when missing.
+ * Per-stream fix-ups:
+ * - Drop the `finish` decoded from OpenAI's `[DONE]` when a real finish
+ *   already arrived; its generic `'stop'` would hide e.g. `'tool-calls'`.
+ * - Anthropic sends input tokens in `message_start` and usually only output
+ *   tokens in `message_delta`; fill the finish usage's missing input tokens.
  */
 function createStreamNormalizer(): (event: SSEEvent, chunks: StreamChunk[]) => StreamChunk[] {
   let sawFinish = false;
@@ -96,32 +74,13 @@ function createStreamNormalizer(): (event: SSEEvent, chunks: StreamChunk[]) => S
 }
 
 /**
- * Read and decode a streaming response into typed StreamChunk objects.
- *
- * This is the high-level API for consuming CogniKit streaming responses.
- * It combines SSE parsing with chunk type decoding, handling malformed
- * events gracefully by yielding error chunks (never throwing).
- *
- * @param stream - The Response body (ReadableStream<Uint8Array>)
- * @yields Typed StreamChunk events in order
+ * Decode a response body into stream chunks. Malformed or unknown events
+ * become `error` chunks; this never throws for bad data.
  *
  * @example
  * ```ts
- * const response = await fetch('https://api.example.com/chat', {
- *   method: 'POST',
- *   headers: { 'Content-Type': 'application/json' },
- *   body: JSON.stringify({ messages: [...] }),
- * });
- *
  * for await (const chunk of readStreamChunks(response.body!)) {
- *   switch (chunk.type) {
- *     case 'text-delta':
- *       appendToUI(chunk.textDelta);
- *       break;
- *     case 'finish':
- *       console.log('Done:', chunk.finishReason);
- *       break;
- *   }
+ *   if (chunk.type === 'text-delta') appendToUI(chunk.textDelta);
  * }
  * ```
  */
@@ -138,17 +97,7 @@ export async function* readStreamChunks(
   }
 }
 
-/**
- * Read and decode a streaming response with a progress callback.
- *
- * Like `readStreamChunks`, but also invokes `onChunk` for each parsed chunk.
- * Useful for side-effect-driven architectures where you want to update state
- * without manually iterating.
- *
- * @param stream - The Response body
- * @param onChunk - Called for every successfully decoded chunk
- * @yields Typed StreamChunk events
- */
+/** `readStreamChunks`, also calling `onChunk` for every chunk. */
 export async function* readStreamChunksWithCallback(
   stream: ReadableStream<Uint8Array>,
   onChunk: (chunk: StreamChunk) => void,
@@ -160,16 +109,7 @@ export async function* readStreamChunksWithCallback(
   }
 }
 
-/**
- * Consume an entire streaming response and collect all chunks into an array.
- *
- * Useful for testing, or for scenarios where you want to process the entire
- * stream at once rather than incrementally.
- *
- * @param stream - The Response body
- * @param signal - Optional AbortSignal for cancellation
- * @returns Array of all chunks in order
- */
+/** Read the whole stream into an array (handy in tests). */
 export async function collectStreamChunks(
   stream: ReadableStream<Uint8Array>,
   signal?: AbortSignal,

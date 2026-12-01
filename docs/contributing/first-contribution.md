@@ -45,7 +45,6 @@ Before you begin, make sure you have the following installed:
 
 - **VS Code** with the following extensions:
   - Biome (`biomejs.biome`) — formatting and most linting
-  - ESLint (`dbaeumer.vscode-eslint`) — supplements Biome with a couple of promise-safety rules it doesn't cover
   - Vitest (`vitest.explorer`)
   - Error Lens (`usernamehw.errorlens`)
 - **Zed** editor (pre-configured for this project; simply open the repository).
@@ -128,7 +127,7 @@ Create a new branch from `main` for your work. Follow our branch naming conventi
 | Documentation | `docs/description` | `docs/api-reference-chat` |
 | Performance | `perf/description` | `perf/reduce-re-renders` |
 | Refactoring | `refactor/description` | `refactor/extract-stream-reader` |
-| Chore / CI | `chore/description` | `chore/update-eslint-config` |
+| Chore / CI | `chore/description` | `chore/update-biome-config` |
 
 ```bash
 git checkout -b feat/my-awesome-feature
@@ -198,7 +197,6 @@ When you change a type in a lower-level package (e.g., `@cognikit/core`), TypeSc
 We use automated tooling to enforce code style. Don't worry about getting it perfect — the pre-commit hook and CI will catch and fix most issues.
 
 - **Formatting and linting:** [Biome](https://biomejs.dev) handles both (run `pnpm format` to format, `pnpm lint` to check, `pnpm lint:fix` to auto-fix)
-- **Supplemental linting:** A minimal ESLint flat config (`@cognikit/eslint-config`) covers two type-aware promise-safety rules Biome doesn't yet implement (`no-floating-promises`, `no-misused-promises`)
 - **TypeScript:** Strict mode is enabled. All new code must compile without errors.
 
 ---

@@ -43,14 +43,15 @@ cognikit/
 │   │   │   ├── middleware.ts         # Request/chunk/error middleware system
 │   │   │   ├── dedup.ts              # Concurrent-request deduplication
 │   │   │   ├── content.ts            # getTextContent() multi-modal helper
-│   │   │   ├── state/                # XState v5 chat + stream lifecycle machines
-│   │   │   │   ├── chat-machine.ts
-│   │   │   │   └── stream-machine.ts
+│   │   │   ├── id.ts                 # Internal id generator
+│   │   │   ├── state/                # XState v5 chat machine
+│   │   │   │   └── chat-machine.ts
 │   │   │   └── stream/                # Streaming pipeline
 │   │   │       ├── pipeline.ts       # runChat() / streamChat() orchestration
 │   │   │       ├── sse-parser.ts     # Raw SSE parsing
 │   │   │       ├── chunk-decoder.ts  # SSE event → typed StreamChunk
 │   │   │       ├── retry.ts          # Backoff + retry classification, Retry-After parsing
+│   │       ├── accumulate.ts     # Folds chunks into tool calls, reasoning, usage
 │   │   │       ├── adapters/         # OpenAI / Anthropic / Gemini / CogniKit SSE decoders
 │   │   │       └── adapters/responses/  # Non-streaming (stream: false) JSON decoders
 │   │   ├── src/__tests__/            # Co-located unit tests (see ADR 0007)
@@ -63,17 +64,9 @@ cognikit/
 │   │   ├── README.md
 │   │   └── CHANGELOG.md
 │   │
-│   ├── react/                         # @cognikit/react — hooks/components: chat, tool-call
-│   │                                  #   rendering, artifacts, voice, markdown, citations (scaffold)
-│   ├── agents/                        # @cognikit/agents — tool registry/execution, planning,
-│   │                                  #   memory, workflows, human approval, tracing (scaffold)
-│   ├── devtools/                      # @cognikit/devtools — inspector, streaming debugger,
-│   │                                  #   token usage, observability (scaffold)
-│   ├── utils/                         # @cognikit/utils — general utilities, internal-only (scaffold)
-│   ├── shared/                        # @cognikit/shared — internal-only, private (scaffold)
-│   ├── eslint-config/                 # @cognikit/eslint-config — shared flat ESLint config
-│   └── tsconfig/                      # @cognikit/tsconfig — shared tsconfig presets (base + react)
-│   # (create-cognikit, the fifth flagship package, is a CLI and not scaffolded here yet — ROADMAP.md Phase 5)
+│   └── react/                         # @cognikit/react — hooks/components (placeholder; useChat next)
+│   # agents, devtools and create-cognikit are planned (ROADMAP.md); each gets a package
+│   # directory only when real code goes into it.
 │
 ├── docs/                              # Documentation
 │   ├── adr/                           # Architecture Decision Records
@@ -92,8 +85,7 @@ cognikit/
 ├── pnpm-workspace.yaml                # pnpm workspace definition
 ├── package.json                       # Root package.json (scripts, devDeps)
 ├── tsconfig.base.json                 # Shared TypeScript root config
-├── eslint.config.mjs                  # Root ESLint flat config (imports @cognikit/eslint-config)
-├── biome.json                         # Biome — primary linter/formatter
+├── biome.json                         # Biome — linter and formatter
 ├── .gitignore
 ├── .npmrc
 ├── LICENSE
@@ -139,7 +131,6 @@ The real dependency graph is flatter than a strict N-layer model: `@cognikit/cor
 | **UI (all of it)** | `@cognikit/react` | Every UI-facing hook and component: chat, tool-call rendering, artifacts, voice, markdown rendering, citations rendering, plus persistence, accessibility, and scrolling. | Peer-depends on `react`; depends on `core`, never the other way around. |
 | **Agentic capabilities** | `@cognikit/agents` | Tool registry, tool execution, Zod validation, planning, memory, workflows, human approval, multi-step execution, tracing. Tool calling is an agent capability, not a separate package. | Framework-agnostic; depends only on `core`. |
 | **Developer tooling** | `@cognikit/devtools` | Inspector, streaming debugger, latency/token-usage/cost analysis, request timeline, state-machine visualization, tool-call visualization, and observability (for now — see ADR 0003 for when observability might split out). | Depends on `core`; peer-depends on `react` for its UI surface. |
-| **Internal-only** | `@cognikit/utils`, `@cognikit/shared` | General-purpose helpers used across the workspace. Not presented as public packages even though `utils` is technically publishable. | No framework dependencies; `shared` is `private` and never published. |
 
 ### Dependency Rules
 
@@ -500,7 +491,7 @@ All `@cognikit/*` workspace dependencies are also marked as external. Each packa
 
 We follow a **convention over configuration** approach:
 
-1. **Root-level configuration** provides sensible defaults for all packages: `tsconfig.base.json`, `eslint.config.mjs`, `vitest` base config, `turbo.json`.
+1. **Root-level configuration** provides sensible defaults for all packages: `tsconfig.base.json`, `biome.json`, `vitest.workspace.ts`, `turbo.json`.
 2. **Per-package overrides** extend or override the root config only when necessary. Most packages have a simple `tsconfig.json` that extends the base:
 
 ```jsonc
@@ -530,10 +521,9 @@ Some monorepo tools (notably Nx) encourage per-package configuration files (`pro
 | Tool | Root Config | Per-Package Override |
 |---|---|---|
 | TypeScript | `tsconfig.base.json` | `packages/*/tsconfig.json` (extends base) |
-| ESLint | `eslint.config.mjs` | `packages/*/eslint.config.mjs` (rarely needed) |
-| Vitest | `vitest.workspace.ts` + `tooling/vitest/base.config.ts` | `packages/*/vitest.config.ts` (for env-specific settings) |
+| Biome (lint + format) | `biome.json` | None |
+| Vitest | `vitest.workspace.ts` | `packages/*/vitest.config.ts` (for env-specific settings) |
 | Turborepo | `turbo.json` | None (pipeline is global) |
-| Prettier | `tooling/prettier/index.mjs` | None (formatting is global) |
 | Changesets | `.changeset/config.json` | None (versioning strategy is global) |
 
 ---

@@ -39,15 +39,15 @@ a rich set of React hooks and components (chat, voice, tool calling, artifacts).
 | ✅ State machines | XState v5 chat and stream lifecycle machines (incl. reasoning buffer) — `packages/core/src/state/*.ts` |
 | ✅ Provider adapters | Auto-detection of OpenAI, Anthropic (incl. extended thinking), Gemini, and CogniKit stream formats, plus non-streaming JSON response decoders — `packages/core/src/stream/adapters/*.ts`, `packages/core/src/stream/adapters/responses/*.ts` |
 | ✅ Recorded-fixture testing | Contract tests replay real captured provider SSE bytes with no network access; a `fast-check` fuzz suite re-fragments those bytes at random byte offsets to catch chunk-boundary bugs — `packages/core/src/__tests__/{contract,fuzz,fixtures/recorded}/` |
-| ✅ Tests | 250 tests across 20 files |
+| ✅ Tests | 270 tests across 21 files |
 
-See `.changeset/*.md` for the detailed per-change writeups of the real-world-gap fixes above (parallel tool calls/multi-choice, extended thinking, multi-modal content, generation params + non-streaming mode, retry classification + `Retry-After`) — each includes a `### Breaking Changes` section where applicable.
+See `.changeset/*.md` for the detailed per-change writeups of the real-world-gap fixes above (parallel tool calls/multi-choice, extended thinking, multi-modal content, generation params + non-streaming mode, retry classification + `Retry-After`, tool-call/usage assembly + multi-turn `chatMachine` + stream cleanup) — each includes a `### Breaking Changes` section where applicable.
 
 ### Remaining in Phase 1
 
 | # | Item | Status |
 |---|------|--------|
-| 10 | Push test coverage to 90%+ (re-check now that the suite has grown to 250 tests — not re-measured as part of this pass) | 📋 |
+| 10 | Push test coverage to 90%+ (measured at 82.4% statements with 270 tests on 2026-12-01) | 📋 |
 
 ---
 

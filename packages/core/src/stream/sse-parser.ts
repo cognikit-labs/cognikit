@@ -253,35 +253,40 @@ function* flushRemaining(state: ParserState): Generator<SSEEvent> {
   }
 }
 
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException('The operation was aborted', 'AbortError');
+}
+
 /**
- * Race a read promise against an AbortSignal.
- * When the signal fires first, the reader is cancelled and an error is thrown.
+ * One promise that rejects when `signal` aborts, shared by every read of a
+ * stream. Registering a fresh listener per read (the old approach) left one
+ * `abort` listener behind for every network chunk until the signal fired —
+ * thousands on a long response, and a leak for long-lived signals.
+ * `dispose()` removes the single listener when the stream is done.
  */
-async function raceReadResult(
-  readPromise: Promise<ReadableStreamReadResult<Uint8Array>>,
-  signal: AbortSignal,
-): Promise<ReadableStreamReadResult<Uint8Array>> {
-  const abortPromise = new Promise<never>((_, reject) => {
+function createAbortWatcher(signal: AbortSignal): {
+  promise: Promise<never>;
+  dispose: () => void;
+} {
+  let onAbort: (() => void) | undefined;
+  const promise = new Promise<never>((_, reject) => {
     if (signal.aborted) {
-      reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException('The operation was aborted', 'AbortError'),
-      );
+      reject(abortReason(signal));
       return;
     }
-    const onAbort = () => {
-      reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException('The operation was aborted', 'AbortError'),
-      );
-    };
+    onAbort = () => reject(abortReason(signal));
     signal.addEventListener('abort', onAbort, { once: true });
   });
-
-  const result = await Promise.race([readPromise, abortPromise]);
-  return result as ReadableStreamReadResult<Uint8Array>;
+  // Nobody may be awaiting it when the abort fires; don't report that as unhandled.
+  promise.catch(() => {});
+  return {
+    promise,
+    dispose: () => {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    },
+  };
 }
 
 /**
@@ -316,32 +321,36 @@ export async function* parseSSEStream(
 ): AsyncGenerator<SSEEvent> {
   const reader = stream.getReader();
   const state = createParserState();
+  const abort = signal ? createAbortWatcher(signal) : undefined;
+  let finished = false;
 
   try {
     while (true) {
-      if (signal) {
+      let readResult: ReadableStreamReadResult<Uint8Array>;
+      if (abort) {
         const readPromise = reader.read();
-        const readResult = await raceReadResult(readPromise, signal);
-        // If the race was won by abort, suppress the pending read promise
-        // rejection (which happens when releaseLock is called) to avoid
-        // unhandled promise rejection.
+        // If abort wins the race, the pending read rejects once the reader
+        // is cancelled below — suppress that to avoid an unhandled rejection.
         readPromise.catch(() => {});
-        if (readResult.done) {
-          yield* flushRemaining(state);
-          break;
-        }
-        yield* processChunk(readResult.value, state);
+        readResult = await Promise.race([readPromise, abort.promise]);
       } else {
-        const { done, value } = await reader.read();
-        if (done) {
-          yield* flushRemaining(state);
-          break;
-        }
-        yield* processChunk(value, state);
+        readResult = await reader.read();
       }
+      if (readResult.done) {
+        finished = true;
+        yield* flushRemaining(state);
+        break;
+      }
+      yield* processChunk(readResult.value, state);
     }
   } finally {
-    // Ensure the reader is released even on early termination
+    abort?.dispose();
+    // Stopped before the end (abort, error, or the consumer broke out of the
+    // loop): cancel the body so the connection closes and the server stops
+    // generating. Only releasing the lock would leave it streaming.
+    if (!finished) {
+      await reader.cancel().catch(() => {});
+    }
     try {
       reader.releaseLock();
     } catch {

@@ -34,8 +34,10 @@ describe('decodeGeminiChunk', () => {
         '{"candidates":[{"content":{"parts":[{"text":"Hi"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}',
       ),
     );
-    expect(result).toHaveLength(1);
-    const finish = result?.[0] as FinishChunk;
+    // The text in the same event as finishReason must not be dropped (regression).
+    expect(result).toHaveLength(2);
+    expect((result?.[0] as TextDeltaChunk).textDelta).toBe('Hi');
+    const finish = result?.[1] as FinishChunk;
     expect(finish.type).toBe('finish');
     expect(finish.finishReason).toBe('stop');
     expect(finish.usage).toEqual({

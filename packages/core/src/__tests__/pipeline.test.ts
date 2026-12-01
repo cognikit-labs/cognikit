@@ -703,3 +703,211 @@ describe('runChat — non-streaming mode', () => {
     expect(response.message.content).toBe('Hi');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Regressions found by running the built package against realistic streams
+// ---------------------------------------------------------------------------
+
+/** A Response streaming raw SSE text (supports `event:` lines, unlike createSSEResponse). */
+function rawSSEResponse(sse: string): Response {
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(sse));
+        controller.close();
+      },
+    }),
+  );
+}
+
+const userMessage = [{ id: '1', role: 'user' as const, content: 'Hi' }];
+
+describe('runChat — real-world regressions', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('assembles OpenAI streamed tool calls and keeps finishReason tool-calls despite [DONE]', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          createSSEResponse([
+            '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":""}}]}}]}',
+            '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"city\\":"}}]}}]}',
+            '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"Paris\\"}"}}]}}]}',
+            '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+            '[DONE]',
+          ]),
+        ),
+    );
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.finishReason).toBe('tool-calls');
+    expect(response.message.toolCalls).toEqual([
+      {
+        id: 'call_1',
+        type: 'function',
+        function: { name: 'get_weather', arguments: '{"city":"Paris"}' },
+      },
+    ]);
+  });
+
+  it('assembles parallel OpenAI tool calls and gives argument-less calls "{}"', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          createSSEResponse([
+            '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"now","arguments":""}},{"index":1,"id":"call_b","function":{"name":"search","arguments":""}}]}}]}',
+            '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\\"q\\":\\"x\\"}"}}]}}]}',
+            '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+            '[DONE]',
+          ]),
+        ),
+    );
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.message.toolCalls?.map((tc) => [tc.id, tc.function.arguments])).toEqual([
+      ['call_a', '{}'],
+      ['call_b', '{"q":"x"}'],
+    ]);
+  });
+
+  it('picks up OpenAI include_usage usage sent after the finish chunk', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          createSSEResponse([
+            '{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":null}',
+            '{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}',
+            '[DONE]',
+          ]),
+        ),
+    );
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.usage).toEqual({ promptTokens: 10, completionTokens: 2, totalTokens: 12 });
+  });
+
+  it('produces valid Anthropic tool-call JSON and keeps input tokens from message_start', async () => {
+    const sse = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":50,"output_tokens":1}}}',
+      'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}}',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\":"}}',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\\"Paris\\"}"}}',
+      'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}',
+      'event: message_stop\ndata: {"type":"message_stop"}',
+    ]
+      .map((e) => `${e}\n\n`)
+      .join('');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(rawSSEResponse(sse)));
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.finishReason).toBe('tool-calls');
+    const args = response.message.toolCalls?.[0].function.arguments ?? '';
+    expect(JSON.parse(args)).toEqual({ city: 'Paris' });
+    expect(response.usage).toEqual({ promptTokens: 50, completionTokens: 20, totalTokens: 70 });
+  });
+
+  it('keeps Gemini text that arrives in the same event as finishReason', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          createSSEResponse([
+            '{"candidates":[{"content":{"parts":[{"text":"Hello "}]},"index":0}]}',
+            '{"candidates":[{"content":{"parts":[{"text":"world"}]},"finishReason":"STOP","index":0}]}',
+          ]),
+        ),
+    );
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.message.content).toBe('Hello world');
+  });
+
+  it('does not retry (and duplicate text) after output already reached the consumer', async () => {
+    const encoder = new TextEncoder();
+    let sent = false;
+    const interrupted = new Response(
+      new ReadableStream({
+        async pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"index":0,"delta":{"content":"Hello "}}]}\n\n'),
+            );
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 1));
+          controller.error(new TypeError('network reset'));
+        },
+      }),
+    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(interrupted)
+      .mockResolvedValueOnce(
+        createSSEResponse([
+          '{"choices":[{"index":0,"delta":{"content":"Hello world"},"finish_reason":"stop"}]}',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const chunks: StreamChunk[] = [];
+    for await (const chunk of streamChat({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      retry: { maxRetries: 3, initialDelay: 1 },
+    })) {
+      chunks.push(chunk);
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const text = chunks
+      .filter((c) => c.type === 'text-delta')
+      .map((c) => (c.type === 'text-delta' ? c.textDelta : ''))
+      .join('');
+    expect(text).toBe('Hello ');
+    expect(chunks.at(-1)).toEqual(
+      expect.objectContaining({ type: 'error', code: 'STREAM_INTERRUPTED' }),
+    );
+  });
+
+  it('works where crypto.randomUUID is unavailable (non-secure context)', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array) => a.fill(7) });
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          createSSEResponse([
+            '{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}',
+          ]),
+        ),
+    );
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.message.content).toBe('ok');
+    expect(response.id).toMatch(/^[0-9a-f]{32}$/);
+  });
+});

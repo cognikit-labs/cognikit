@@ -11,6 +11,7 @@
  */
 
 import { defaultDedupKey } from '../dedup.js';
+import { generateId } from '../id.js';
 import {
   applyChunkMiddleware,
   applyErrorMiddleware,
@@ -25,7 +26,15 @@ import type {
   FinishChunk,
   Message,
   StreamChunk,
+  ToolCall,
 } from '../types.js';
+import {
+  accumulateReasoning,
+  accumulateToolCall,
+  finalizeToolCalls,
+  usageFromChunk,
+} from './accumulate.js';
+import type { ReasoningBlock } from './accumulate.js';
 import { decodeResponse } from './adapters/responses/index.js';
 import { readStreamChunks } from './chunk-decoder.js';
 import {
@@ -204,11 +213,14 @@ export async function* streamChat(options: StreamPipelineOptions): AsyncGenerato
 /**
  * Core streaming logic (extracted so dedup can delegate to it).
  *
- * Known limitation: on retry, this re-runs `executeRequest` (a fresh
- * `fetch`) from scratch rather than resuming a dropped connection from
- * where it left off — there's no standardized resume-cursor/replay
- * contract across providers today. See the README's "Known Limitations"
- * section.
+ * Retries only happen while nothing but `metadata` has reached the
+ * consumer. A retry re-runs `executeRequest` (a fresh `fetch`) from the
+ * start — there's no standardized resume-cursor/replay contract across
+ * providers — so retrying after text or tool-call chunks were already
+ * yielded would replay them and the consumer would see duplicated output.
+ * Once output has been yielded, a failure ends the stream with a
+ * `STREAM_INTERRUPTED` error chunk instead. See the README's "Known
+ * Limitations" section.
  */
 async function* streamCore(
   options: StreamPipelineOptions,
@@ -218,6 +230,8 @@ async function* streamCore(
   mw: StreamMiddleware[] | undefined,
 ): AsyncGenerator<StreamChunk> {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    // True once any non-metadata chunk from this attempt reached the consumer.
+    let yieldedOutput = false;
     try {
       let hadFinish = false;
 
@@ -229,6 +243,7 @@ async function* streamCore(
           chunk = transformed;
         }
 
+        if (chunk.type !== 'metadata') yieldedOutput = true;
         yield chunk;
 
         if (chunk.type === 'finish') {
@@ -255,6 +270,17 @@ async function* streamCore(
       }
 
       const retryable = errorFromException(err);
+
+      if (yieldedOutput) {
+        yield {
+          type: 'error',
+          error: `Stream interrupted after output was received: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          code: 'STREAM_INTERRUPTED',
+        };
+        return;
+      }
 
       if (
         attempt < maxRetries &&
@@ -339,8 +365,8 @@ export function runChat(options: RunChatOptions): {
   let finishReason: FinishChunk['finishReason'] = 'stop';
   let usage: CompletionUsage | undefined;
   let errorMessage: string | undefined;
-  let reasoningText = '';
-  const reasoning: Array<{ text: string; signature?: string }> = [];
+  let reasoning: ReasoningBlock[] = [];
+  let toolCalls: ToolCall[] = [];
 
   const done = (async () => {
     try {
@@ -351,18 +377,14 @@ export function runChat(options: RunChatOptions): {
         if (chunk.type === 'text-delta') {
           content += chunk.textDelta;
         }
-        if (chunk.type === 'reasoning-delta') {
-          if (chunk.signature) {
-            reasoning.push({ text: reasoningText, signature: chunk.signature });
-            reasoningText = '';
-          } else {
-            reasoningText += chunk.textDelta;
-          }
-        }
+        reasoning = accumulateReasoning(reasoning, chunk);
+        toolCalls = accumulateToolCall(toolCalls, chunk);
         if (chunk.type === 'finish') {
           finishReason = chunk.finishReason;
-          usage = chunk.usage;
         }
+        // Keep the last usage actually reported — a finish chunk without
+        // usage must not wipe usage from an earlier/later usage event.
+        usage = usageFromChunk(chunk) ?? usage;
         options.onChunk?.(chunk);
       }
 
@@ -370,19 +392,13 @@ export function runChat(options: RunChatOptions): {
         throw new Error(errorMessage);
       }
 
-      // A reasoning block without a trailing signature (e.g. OpenAI/DeepSeek
-      // style reasoning_content, which has no signature concept) — flush
-      // whatever text accumulated so it isn't silently dropped.
-      if (reasoningText) {
-        reasoning.push({ text: reasoningText });
-      }
-
       const response: ChatResponse = {
-        id: crypto.randomUUID(),
+        id: generateId(),
         message: {
-          id: crypto.randomUUID(),
+          id: generateId(),
           role: 'assistant',
           content,
+          toolCalls: toolCalls.length ? finalizeToolCalls(toolCalls) : undefined,
           reasoning: reasoning.length ? reasoning : undefined,
         },
         finishReason,

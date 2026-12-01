@@ -169,6 +169,14 @@ export function decodeOpenAIChunk(event: SSEEvent): StreamChunk[] | null {
   const choices = payload.choices as Array<Record<string, unknown>> | undefined;
   if (!choices?.length) {
     const { object: _obj, choices: _ch, ...rest } = payload;
+    // `stream_options: { include_usage: true }` sends usage in a final event
+    // with an empty `choices` array, after the finish chunk. Tag it with
+    // `event: 'usage'` (the same convention the Gemini adapter uses) so
+    // runChat()/chatMachine can pick it up.
+    const usage = mapUsage(payload.usage);
+    if (usage) {
+      return [{ type: 'metadata', metadata: { ...rest, event: 'usage', usage } }];
+    }
     return [{ type: 'metadata', metadata: rest }];
   }
 

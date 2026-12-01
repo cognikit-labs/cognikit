@@ -26,7 +26,8 @@ describe('decodeResponse (registry)', () => {
         { content: { parts: [{ text: 'Hi' }], role: 'model' }, finishReason: 'STOP', index: 0 },
       ],
     });
-    expect((result[0] as FinishChunk).type).toBe('finish');
+    expect((result[0] as TextDeltaChunk).textDelta).toBe('Hi');
+    expect((result[1] as FinishChunk).type).toBe('finish');
   });
 
   it('routes a CogniKit-native-shaped payload to the native decoder', () => {

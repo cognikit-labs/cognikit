@@ -38,10 +38,6 @@ exports[`OpenAI contract > decodes multi-choice-n2.raw.sse 1`] = `
     "type": "finish",
     "usage": undefined,
   },
-  {
-    "finishReason": "stop",
-    "type": "finish",
-  },
 ]
 `;
 
@@ -114,10 +110,6 @@ exports[`OpenAI contract > decodes parallel-tool-calls.raw.sse 1`] = `
     "type": "finish",
     "usage": undefined,
   },
-  {
-    "finishReason": "stop",
-    "type": "finish",
-  },
 ]
 `;
 
@@ -145,10 +137,6 @@ exports[`OpenAI contract > decodes text-only.raw.sse 1`] = `
     "index": 0,
     "type": "finish",
     "usage": undefined,
-  },
-  {
-    "finishReason": "stop",
-    "type": "finish",
   },
 ]
 `;

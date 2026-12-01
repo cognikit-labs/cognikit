@@ -11,9 +11,10 @@
  * 3. Support AbortSignal for mid-stream cancellation
  */
 
-import type { StreamChunk } from '../types.js';
+import type { CompletionUsage, StreamChunk } from '../types.js';
 import { decodeChunk } from './adapters/index.js';
 import { parseSSEStream } from './sse-parser.js';
+import type { SSEEvent } from './sse-parser.js';
 
 /**
  * Some providers only send a tool call's real `id` on the first chunk of
@@ -45,6 +46,53 @@ function createToolCallIdResolver(): (chunks: StreamChunk[]) => StreamChunk[] {
       }
       return chunk;
     });
+}
+
+/**
+ * Per-stream fixes that need state across events (same lifetime as the
+ * tool-call id resolver above):
+ *
+ * - OpenAI-style streams send a `finish` chunk (with the real
+ *   `finish_reason`) and then a `[DONE]` sentinel, which the OpenAI adapter
+ *   also decodes as a `finish` (it's the only finish for servers that never
+ *   send a `finish_reason`). When a finish was already seen, the `[DONE]`
+ *   one is dropped — otherwise its generic `'stop'` overwrites the real
+ *   reason (e.g. `'tool-calls'`) in consumers that keep the last finish.
+ * - Anthropic reports input tokens in `message_start` and (usually) only
+ *   output tokens in `message_delta`. The input-token count from
+ *   `message_start` is merged into the finish chunk's usage when missing.
+ */
+function createStreamNormalizer(): (event: SSEEvent, chunks: StreamChunk[]) => StreamChunk[] {
+  let sawFinish = false;
+  let startPromptTokens = 0;
+
+  return (event, chunks) => {
+    const isDoneSentinel = event.data.trim() === '[DONE]';
+    const out: StreamChunk[] = [];
+    for (const chunk of chunks) {
+      if (chunk.type === 'metadata' && chunk.metadata.provider === 'anthropic') {
+        const usage = chunk.metadata.usage as CompletionUsage | undefined;
+        if (usage?.promptTokens) startPromptTokens = usage.promptTokens;
+      }
+      if (chunk.type === 'finish') {
+        if (isDoneSentinel && sawFinish) continue;
+        sawFinish = true;
+        if (chunk.usage && chunk.usage.promptTokens === 0 && startPromptTokens > 0) {
+          out.push({
+            ...chunk,
+            usage: {
+              promptTokens: startPromptTokens,
+              completionTokens: chunk.usage.completionTokens,
+              totalTokens: startPromptTokens + chunk.usage.completionTokens,
+            },
+          });
+          continue;
+        }
+      }
+      out.push(chunk);
+    }
+    return out;
+  };
 }
 
 /**
@@ -82,8 +130,9 @@ export async function* readStreamChunks(
   signal?: AbortSignal,
 ): AsyncGenerator<StreamChunk> {
   const resolveToolCallIds = createToolCallIdResolver();
+  const normalize = createStreamNormalizer();
   for await (const event of parseSSEStream(stream, signal)) {
-    for (const chunk of resolveToolCallIds(decodeChunk(event))) {
+    for (const chunk of normalize(event, resolveToolCallIds(decodeChunk(event)))) {
       yield chunk;
     }
   }

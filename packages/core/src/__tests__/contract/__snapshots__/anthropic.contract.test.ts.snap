@@ -47,8 +47,8 @@ exports[`Anthropic contract > decodes extended-thinking.raw.sse 1`] = `
     "type": "finish",
     "usage": {
       "completionTokens": 60,
-      "promptTokens": 0,
-      "totalTokens": 60,
+      "promptTokens": 30,
+      "totalTokens": 90,
     },
   },
 ]
@@ -73,7 +73,7 @@ exports[`Anthropic contract > decodes parallel-tool-use.raw.sse with correlated 
     "providerIndex": "0",
     "toolCall": {
       "function": {
-        "arguments": "{}",
+        "arguments": "",
         "name": "get_weather",
       },
       "id": "toolu_01A",
@@ -97,7 +97,7 @@ exports[`Anthropic contract > decodes parallel-tool-use.raw.sse with correlated 
     "providerIndex": "1",
     "toolCall": {
       "function": {
-        "arguments": "{}",
+        "arguments": "",
         "name": "get_time",
       },
       "id": "toolu_01B",
@@ -116,8 +116,8 @@ exports[`Anthropic contract > decodes parallel-tool-use.raw.sse with correlated 
     "type": "finish",
     "usage": {
       "completionTokens": 45,
-      "promptTokens": 0,
-      "totalTokens": 45,
+      "promptTokens": 25,
+      "totalTokens": 70,
     },
   },
 ]

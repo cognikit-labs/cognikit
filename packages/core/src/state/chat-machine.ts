@@ -22,7 +22,14 @@
  */
 
 import { assign, createMachine } from 'xstate';
-import type { FinishChunk, Message, StreamChunk } from '../types.js';
+import { generateId } from '../id.js';
+import {
+  accumulateReasoning,
+  accumulateToolCall,
+  finalizeToolCalls,
+  usageFromChunk,
+} from '../stream/accumulate.js';
+import type { FinishChunk, Message, StreamChunk, ToolCall } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Context
@@ -30,7 +37,10 @@ import type { FinishChunk, Message, StreamChunk } from '../types.js';
 
 /** The machine's extended state (data). */
 export interface ChatMachineContext {
-  /** Accumulated messages in the conversation. */
+  /**
+   * The conversation: the messages passed with `SEND`, plus the assistant
+   * reply, which is appended when the response completes (`DONE`).
+   */
   messages: Message[];
   /** Error message if the request failed. */
   error: string | null;
@@ -38,7 +48,15 @@ export interface ChatMachineContext {
   streamBuffer: string;
   /** Accumulated reasoning/thinking text from the current streaming response. */
   reasoningBuffer: string;
-  /** Usage stats from the finish chunk. */
+  /**
+   * Reasoning blocks from the current response, with Anthropic's
+   * `signature` preserved — what gets stored on the committed message's
+   * `reasoning` field. `reasoningBuffer` is the same text, flattened, for display.
+   */
+  reasoning: Array<{ text: string; signature?: string }>;
+  /** Tool calls from the current response, with arguments assembled from deltas. */
+  toolCalls: ToolCall[];
+  /** Usage stats from the finish chunk (or a separate usage event). */
   usage: FinishChunk['usage'];
 }
 
@@ -60,28 +78,36 @@ export type ChatMachineEvent =
 // Machine
 // ---------------------------------------------------------------------------
 
+/** Context for a fresh response (everything except the conversation). */
+const EMPTY_RESPONSE = {
+  error: null,
+  streamBuffer: '',
+  reasoningBuffer: '',
+  reasoning: [],
+  toolCalls: [],
+  usage: undefined,
+} satisfies Omit<ChatMachineContext, 'messages'>;
+
 /**
  * Chat state machine.
  *
  * ```
- *                ┌──────────┐
- *       ┌───────│   idle   │◄────RESET──────┐
- *       │       └────┬─────┘                │
- *       │       SEND │                      │
- *       │       ┌────▼──────┐               │
- *       │       │ connecting │              │
- *       │       └─┬──────┬──┘               │
- *       │  CONNECTED│     │ ERROR           │
- *       │    ┌──────▼──┐ ┌▼──────┐          │
- *       │    │streaming│ │ error │──RETRY───┘
- *       │    └─┬──┬──┬─┘ └───────┘
- *       │CHUNK │  │  │ ERROR
- *       │      │  │  └──────────┐
- *       │   ┌──▼──▼──┐      ┌──▼──────┐
- *       │   │  done  │      │ aborted │
- *       │   └────────┘      └─────────┘
- *       └──────────────────────────────────RESET
+ *   idle ──SEND──► connecting ──CHUNK──► streaming ──CHUNK──┐
+ *                    │  │  │               │  │  │ ◄────────┘
+ *                    │  │  └─────DONE──────┼──┼──┴─► done
+ *                    │  └────────ERROR─────┼──┴────► error ──RETRY──► connecting
+ *                    └───────────ABORT─────┴───────► aborted
+ *
+ *   done / error / aborted ──SEND──► connecting   (next turn)
+ *   any state but connecting/streaming ──RESET──► idle
  * ```
+ *
+ * No state is `final`: a final top-level state would stop the actor, so it
+ * could never take another turn. One actor drives a whole conversation —
+ * send `SEND` with the full message history (typically
+ * `[...snapshot.context.messages, newUserMessage]`) for each turn. On
+ * `DONE`, the assistant reply (text, tool calls, reasoning) is appended to
+ * `messages`.
  */
 export const chatMachine = createMachine({
   types: {} as {
@@ -92,132 +118,79 @@ export const chatMachine = createMachine({
   initial: 'idle',
   context: {
     messages: [],
-    error: null,
-    streamBuffer: '',
-    reasoningBuffer: '',
-    usage: undefined,
+    ...EMPTY_RESPONSE,
   },
   states: {
     /** Waiting for the user to send a message. */
     idle: {
       on: {
-        SEND: {
-          target: 'connecting',
-          actions: assign({
-            messages: ({ event }) => event.messages,
-            error: null,
-            streamBuffer: '',
-            reasoningBuffer: '',
-          }),
-        },
-        RESET: {
-          actions: assign({
-            messages: [],
-            error: null,
-            streamBuffer: '',
-            reasoningBuffer: '',
-            usage: undefined,
-          }),
-        },
+        SEND: { target: 'connecting', actions: 'startRequest' },
+        RESET: { actions: 'reset' },
       },
     },
 
     /** Request is in-flight, waiting for the first chunk. */
     connecting: {
       on: {
-        CHUNK: {
-          target: 'streaming',
-          actions: 'addChunk',
-        },
-        ERROR: {
-          target: 'error',
-          actions: assign({ error: ({ event }) => event.error }),
-        },
-        DONE: {
-          target: 'done',
-        },
-        ABORT: {
-          target: 'aborted',
-        },
+        CHUNK: { target: 'streaming', actions: 'addChunk' },
+        ERROR: { target: 'error', actions: 'setError' },
+        DONE: { target: 'done', actions: 'commitResponse' },
+        ABORT: { target: 'aborted' },
       },
     },
 
     /** Receiving stream chunks from the model. */
     streaming: {
       on: {
-        CHUNK: {
-          target: 'streaming',
-          actions: 'addChunk',
-        },
-        DONE: {
-          target: 'done',
-        },
-        ERROR: {
-          target: 'error',
-          actions: assign({ error: ({ event }) => event.error }),
-        },
-        ABORT: {
-          target: 'aborted',
-        },
+        CHUNK: { target: 'streaming', actions: 'addChunk' },
+        DONE: { target: 'done', actions: 'commitResponse' },
+        ERROR: { target: 'error', actions: 'setError' },
+        ABORT: { target: 'aborted' },
       },
     },
 
-    /** Stream completed successfully. */
+    /** Stream completed successfully; the reply is in `messages`. */
     done: {
-      type: 'final',
       on: {
-        RESET: {
-          target: 'idle',
-          actions: assign({
-            messages: [],
-            error: null,
-            streamBuffer: '',
-            reasoningBuffer: '',
-            usage: undefined,
-          }),
-        },
+        SEND: { target: 'connecting', actions: 'startRequest' },
+        RESET: { target: 'idle', actions: 'reset' },
       },
     },
 
     /** An error occurred. */
     error: {
       on: {
-        RETRY: {
-          target: 'connecting',
-          actions: assign({ error: null }),
-        },
-        RESET: {
-          target: 'idle',
-          actions: assign({
-            messages: [],
-            error: null,
-            streamBuffer: '',
-            reasoningBuffer: '',
-            usage: undefined,
-          }),
-        },
+        // Re-issue the same request: clear the partial response, keep messages.
+        RETRY: { target: 'connecting', actions: 'clearResponse' },
+        SEND: { target: 'connecting', actions: 'startRequest' },
+        RESET: { target: 'idle', actions: 'reset' },
       },
     },
 
-    /** The user cancelled the request. */
+    /**
+     * The user cancelled the request. The partial response stays in the
+     * buffers (not committed to `messages`) so the UI can still show it.
+     */
     aborted: {
-      type: 'final',
       on: {
-        RESET: {
-          target: 'idle',
-          actions: assign({
-            messages: [],
-            error: null,
-            streamBuffer: '',
-            reasoningBuffer: '',
-            usage: undefined,
-          }),
-        },
+        SEND: { target: 'connecting', actions: 'startRequest' },
+        RESET: { target: 'idle', actions: 'reset' },
       },
     },
   },
 }).provide({
   actions: {
+    startRequest: assign(({ event }) => {
+      if (event.type !== 'SEND') return {};
+      return { messages: event.messages, ...EMPTY_RESPONSE };
+    }),
+
+    clearResponse: assign(() => ({ ...EMPTY_RESPONSE })),
+
+    reset: assign(() => ({ messages: [], ...EMPTY_RESPONSE })),
+
+    setError: assign(({ event }) => (event.type === 'ERROR' ? { error: event.error } : {})),
+
     addChunk: assign(({ context, event }) => {
       if (event.type !== 'CHUNK') return {};
       const chunk = event.chunk;
@@ -228,16 +201,34 @@ export const chatMachine = createMachine({
       // interleave their text into one garbled streamBuffer. This machine
       // is a single-response state store; multi-candidate consumers should
       // read streamChat()'s raw, index-tagged chunks directly instead.
-      if (chunk.type === 'text-delta') {
-        return { streamBuffer: context.streamBuffer + chunk.textDelta };
-      }
-      if (chunk.type === 'reasoning-delta') {
-        return { reasoningBuffer: context.reasoningBuffer + chunk.textDelta };
-      }
-      if (chunk.type === 'finish') {
-        return { usage: chunk.usage };
-      }
-      return {};
+      return {
+        streamBuffer:
+          chunk.type === 'text-delta'
+            ? context.streamBuffer + chunk.textDelta
+            : context.streamBuffer,
+        reasoningBuffer:
+          chunk.type === 'reasoning-delta'
+            ? context.reasoningBuffer + chunk.textDelta
+            : context.reasoningBuffer,
+        reasoning: accumulateReasoning(context.reasoning, chunk),
+        toolCalls: accumulateToolCall(context.toolCalls, chunk),
+        usage: usageFromChunk(chunk) ?? context.usage,
+      };
+    }),
+
+    commitResponse: assign(({ context }) => {
+      const hasOutput =
+        context.streamBuffer !== '' || context.toolCalls.length > 0 || context.reasoning.length > 0;
+      if (!hasOutput) return {};
+      const reply: Message = {
+        id: generateId(),
+        role: 'assistant',
+        content: context.streamBuffer,
+        createdAt: new Date(),
+        toolCalls: context.toolCalls.length ? finalizeToolCalls(context.toolCalls) : undefined,
+        reasoning: context.reasoning.length ? context.reasoning : undefined,
+      };
+      return { messages: [...context.messages, reply] };
     }),
   },
 });

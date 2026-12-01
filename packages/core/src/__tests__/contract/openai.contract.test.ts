@@ -36,12 +36,10 @@ describe('OpenAI contract', () => {
     );
     expect(chunks).toMatchSnapshot();
 
-    // 3, not 2: real OpenAI streams send an explicit finish_reason chunk per
-    // choice AND a trailing [DONE] sentinel, which this adapter treats as a
-    // third, redundant, index-less finish signal. That's a real but minor
-    // pre-existing quirk this fixture surfaced — out of scope for this
-    // milestone (not one of the catalogued gaps), noted rather than fixed.
+    // One finish per choice. The trailing [DONE] sentinel is dropped once a
+    // real finish was seen — it used to surface as a third, index-less
+    // 'stop' finish that overwrote the real finish reason (regression).
     const finishes = chunks.filter((c) => c.type === 'finish');
-    expect(finishes).toHaveLength(3);
+    expect(finishes).toHaveLength(2);
   });
 });

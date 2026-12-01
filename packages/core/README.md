@@ -173,7 +173,7 @@ Built-in middleware: `authMiddleware(token)` and `debugMiddleware(prefix)`.
 
 ### Retry
 
-Transient failures are retried automatically with exponential backoff + full jitter:
+Transient failures are retried automatically with exponential backoff + full jitter. Retries only happen before any output has reached you: if the connection drops after text or tool-call chunks were already delivered, the stream ends with an `error` chunk (`code: 'STREAM_INTERRUPTED'`) instead of restarting, so you never receive the same text twice.
 
 ```ts
 import { runChat, isRetryableError } from '@cognikit/core';
@@ -254,8 +254,16 @@ actor.send({ type: 'CHUNK', chunk: { type: 'text-delta', textDelta: 'Hello' } })
 // state: 'streaming', context.streamBuffer = 'Hello'
 
 actor.send({ type: 'DONE' });
-// state: 'done'
+// state: 'done', context.messages = [user message, assistant reply]
+
+// The actor stays usable for the next turn — pass the full history:
+actor.send({
+  type: 'SEND',
+  messages: [...actor.getSnapshot().context.messages, { id: '2', role: 'user', content: 'More' }],
+});
 ```
+
+While streaming, `context.toolCalls` holds tool calls with their arguments assembled from deltas, and `context.reasoning` holds reasoning blocks with their signatures. On `DONE`, the reply (text, tool calls, reasoning) is appended to `context.messages`.
 
 ---
 
@@ -430,7 +438,7 @@ const allChunks = await collectStreamChunks(response.body!);
 
 ## Known Limitations
 
-- **Retries restart the whole request, not just the missing tail.** If a connection drops mid-stream, the retry loop re-runs `fetch` from scratch rather than resuming from where the previous attempt left off - there's no standardized resume-cursor/replay contract across OpenAI/Anthropic/Gemini today, and none of them honor SSE's own `Last-Event-Id` reconnection mechanism. If your use case needs this, de-duplicate already-received text on your end (e.g. by tracking `chunk.index` and appended length) before appending further deltas from a retried attempt.
+- **A stream that drops after output has arrived is not resumed.** Retries only cover failures before any text or tool-call chunk was delivered. There's no standardized resume-cursor/replay contract across OpenAI/Anthropic/Gemini today (and none of them honor SSE's `Last-Event-Id`), so restarting would replay output you already have. Instead the stream ends with an `error` chunk, `code: 'STREAM_INTERRUPTED'`; show the partial reply and let the user retry.
 - **`runChat()` and `chatMachine` aren't safe for multiple completion choices (`n > 1`).** Both accumulate `text-delta` chunks into one buffer regardless of `chunk.index`, so text from different candidates will interleave. Use `streamChat()` directly and group its `index`-tagged chunks yourself if you need multiple candidates.
 - **`defaultDedupKey` doesn't account for `tools` or `maxTokens`.** Two concurrent requests differing only in those fields will incorrectly dedupe to the same in-flight stream.
 

@@ -94,6 +94,15 @@ export function decodeAnthropicChunk(event: SSEEvent): StreamChunk[] | null {
       }
 
       if (block.type === 'tool_use') {
+        // When streaming, Anthropic always sends `input: {}` here and then
+        // the real arguments via `input_json_delta`. Emitting "{}" as the
+        // initial arguments would make the concatenated result invalid
+        // JSON (`{}{"city":"Paris"}`), so start empty in that case.
+        const input = block.input;
+        const hasInput =
+          input !== undefined &&
+          input !== null &&
+          !(typeof input === 'object' && Object.keys(input).length === 0);
         return [
           {
             type: 'tool-call',
@@ -102,7 +111,7 @@ export function decodeAnthropicChunk(event: SSEEvent): StreamChunk[] | null {
               type: 'function',
               function: {
                 name: String(block.name ?? ''),
-                arguments: JSON.stringify(block.input ?? {}),
+                arguments: hasInput ? JSON.stringify(input) : '',
               },
             },
             providerIndex: payload.index !== undefined ? String(payload.index) : undefined,

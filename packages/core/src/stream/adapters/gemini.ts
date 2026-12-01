@@ -48,12 +48,11 @@ function decodeCandidate(
   const content = candidate.content as Record<string, unknown> | undefined;
   const parts = content?.parts as Array<Record<string, unknown>> | undefined;
 
-  const finishReason = mapFinishReason(candidate.finishReason as string | undefined);
-  if (finishReason) {
-    return { chunks: [{ type: 'finish', finishReason, usage, index }], finished: true };
-  }
-
+  // Gemini routinely puts the final text (or a function call) in the same
+  // event as `finishReason` — decode the parts first, then append the
+  // finish, so the last piece of output isn't dropped.
   const chunks: StreamChunk[] = [];
+  let hasFunctionCall = false;
 
   if (parts) {
     let textContent = '';
@@ -68,6 +67,7 @@ function decodeCandidate(
 
     parts.forEach((part, partIndex) => {
       if (part.functionCall && typeof part.functionCall === 'object') {
+        hasFunctionCall = true;
         const fc = part.functionCall as Record<string, unknown>;
         const name = String(fc.name ?? 'gemini-tool');
         chunks.push({
@@ -84,6 +84,15 @@ function decodeCandidate(
         });
       }
     });
+  }
+
+  const mapped = mapFinishReason(candidate.finishReason as string | undefined);
+  if (mapped) {
+    // Gemini reports a function-call turn as plain `STOP`; surface it as
+    // `tool-calls` so tool loops can rely on the finish reason.
+    const finishReason = mapped === 'stop' && hasFunctionCall ? 'tool-calls' : mapped;
+    chunks.push({ type: 'finish', finishReason, usage, index });
+    return { chunks, finished: true };
   }
 
   return { chunks, finished: false };

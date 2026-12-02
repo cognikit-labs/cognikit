@@ -1,21 +1,10 @@
 /**
- * Middleware system for intercepting and transforming streaming requests/responses.
- *
- * Middleware wraps the streaming pipeline, allowing you to:
- * - Modify outgoing requests (headers, body, URL)
- * - Filter or transform incoming stream chunks
- * - Handle errors and optionally recover
- *
- * Middleware runs in registration order. Each middleware's `transformChunk`
- * receives every chunk the pipeline emits. Returning `null` filters out
- * the chunk entirely.
+ * Middleware hooks into the pipeline at three points, in registration order:
+ * `transformRequest` before fetch, `transformChunk` for every chunk (return
+ * `null` to drop it), and `onError` to turn an error into a chunk.
  */
 
 import type { StreamChunk } from './types.js';
-
-// ---------------------------------------------------------------------------
-// Middleware types
-// ---------------------------------------------------------------------------
 
 /** Request info passed to middleware before fetch. */
 export interface RequestContext {
@@ -31,49 +20,25 @@ export interface RequestTransform {
   body?: Record<string, unknown>;
 }
 
-/**
- * A single middleware instance.
- *
- * Each method is optional — only implement the stages you need.
- * Middleware runs synchronously in registration order.
- */
+/** A middleware; implement only the hooks you need. All run synchronously. */
 export interface StreamMiddleware {
-  /** Unique name for debugging. */
+  /** For debugging. */
   name: string;
 
-  /**
-   * Transform the outgoing request before fetch.
-   * Return a partial object to override fields, or void to pass through unchanged.
-   */
+  /** Return fields to override, or nothing to leave the request as is. */
   // biome-ignore lint/suspicious/noConfusingVoidType: void is intentional for callback signatures — it allows callers to return nothing (pass-through)
   transformRequest?: (ctx: RequestContext) => RequestTransform | void;
 
-  /**
-   * Transform an incoming stream chunk before the consumer sees it.
-   * - Return a StreamChunk to replace the chunk
-   * - Return `null` to filter out (suppress) the chunk
-   * - Return `void` / `undefined` to pass through unchanged
-   */
+  /** Return a replacement chunk, `null` to drop it, or nothing to keep it. */
   // biome-ignore lint/suspicious/noConfusingVoidType: intentional callback pass-through
   transformChunk?: (chunk: StreamChunk) => StreamChunk | null | void;
 
-  /**
-   * Called when a non-recoverable error occurs.
-   * - Return a StreamChunk to emit instead of the error (e.g., a friendly error message)
-   * - Return `void` to let the error propagate normally
-   */
+  /** Return a chunk to emit for the error, or nothing. */
   // biome-ignore lint/suspicious/noConfusingVoidType: intentional callback pass-through
   onError?: (error: Error) => StreamChunk | void;
 }
 
-// ---------------------------------------------------------------------------
-// Middleware application
-// ---------------------------------------------------------------------------
-
-/**
- * Apply `transformRequest` from all middleware to a request context.
- * Each middleware sees the output of the previous one.
- */
+/** Apply every `transformRequest`; each sees the previous one's result. */
 export function applyRequestMiddleware(
   middleware: StreamMiddleware[],
   ctx: RequestContext,
@@ -100,10 +65,7 @@ export function applyRequestMiddleware(
   return result;
 }
 
-/**
- * Run a chunk through all middleware's `transformChunk` methods.
- * Returns the transformed chunk, or `null` if it was filtered out.
- */
+/** Run a chunk through every `transformChunk`; `null` if one dropped it. */
 export function applyChunkMiddleware(
   middleware: StreamMiddleware[],
   chunk: StreamChunk,
@@ -119,10 +81,7 @@ export function applyChunkMiddleware(
   return result;
 }
 
-/**
- * Run an error through all middleware's `onError` handlers.
- * Returns the first recovery chunk, or `null` if no middleware handled it.
- */
+/** The first chunk any `onError` returns for this error, or `null`. */
 export function applyErrorMiddleware(
   middleware: StreamMiddleware[],
   error: Error,
@@ -134,10 +93,6 @@ export function applyErrorMiddleware(
   }
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Built-in middleware
-// ---------------------------------------------------------------------------
 
 /**
  * Middleware that adds an Authorization header to every request.
@@ -161,10 +116,7 @@ export function authMiddleware(token: string): StreamMiddleware {
   };
 }
 
-/**
- * Middleware that logs every chunk to the console.
- * Useful for debugging during development.
- */
+/** Logs errors and finishes to the console. */
 export function debugMiddleware(prefix = '[CogniKit]'): StreamMiddleware {
   return {
     name: 'debug',

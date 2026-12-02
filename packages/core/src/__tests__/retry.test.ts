@@ -6,6 +6,7 @@ import {
   errorFromResponse,
   isRetryableError,
   parseRetryAfter,
+  sleep,
 } from '../stream/retry.js';
 import type { RetryableError } from '../stream/retry.js';
 
@@ -249,5 +250,27 @@ describe('DEFAULT_RETRY_CONFIG', () => {
     expect(DEFAULT_RETRY_CONFIG.initialDelay).toBe(1000);
     expect(DEFAULT_RETRY_CONFIG.maxDelay).toBe(30000);
     expect(DEFAULT_RETRY_CONFIG.backoffFactor).toBe(2);
+  });
+});
+
+describe('sleep', () => {
+  it('waits the given time', async () => {
+    const start = Date.now();
+    await sleep(30);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(25);
+  });
+
+  it('resolves early when the signal aborts', async () => {
+    const controller = new AbortController();
+    const start = Date.now();
+    setTimeout(() => controller.abort(), 10);
+    await sleep(10_000, controller.signal);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it('resolves immediately for an already-aborted signal', async () => {
+    const start = Date.now();
+    await sleep(10_000, AbortSignal.abort());
+    expect(Date.now() - start).toBeLessThan(50);
   });
 });

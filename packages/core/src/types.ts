@@ -1,157 +1,96 @@
-// Core types for the CogniKit ecosystem.
-// These types define the protocol contract that all packages build on.
-// Zero external dependencies — pure TypeScript interfaces and type aliases.
+// Core types: the message model and the streaming protocol every package builds on.
 
-// ---------------------------------------------------------------------------
-// Primitives
-// ---------------------------------------------------------------------------
+// Messages
 
 /** A unique identifier, typically a UUID or nanoid string. */
 export type ID = string;
 
-// ---------------------------------------------------------------------------
-// Message System
-// ---------------------------------------------------------------------------
-
-/**
- * The role of a participant in a conversation.
- * - `user`: end-user input
- * - `assistant`: model-generated response
- * - `system`: system-level instructions (prompt engineering)
- * - `tool`: result of a tool invocation fed back to the model
- */
+/** Who wrote a message. `tool` messages carry tool results back to the model. */
 export type MessageRole = 'user' | 'assistant' | 'system' | 'tool';
 
-/**
- * An annotation attached to a message — citations, sources, warnings, etc.
- */
+/** A citation, source, warning or note attached to a message. */
 export interface Annotation {
   type: 'citation' | 'source' | 'warning' | 'info';
   text: string;
-  /** Optional URL for citation / source links. */
   url?: string;
 }
 
 /**
- * A single piece of multi-modal message content.
- *
- * `url` and `data` (a base64-encoded string) are mutually exclusive ways to
- * supply the underlying bytes for `image`/`file` parts — providers vary in
- * which they accept; your backend is responsible for translating to
- * whichever the target provider expects.
- *
- * This covers *input* content only. Streamed *generated* multi-modal
- * output (e.g. image-generation chunks) would need its own `StreamChunk`
- * variants and is not yet supported — see ROADMAP.md.
+ * One piece of multi-modal input. For `image`/`file`, set either `url` or
+ * base64 `data`.
  */
 export type ContentPart =
   | { type: 'text'; text: string }
   | { type: 'image'; url?: string; data?: string; mimeType?: string }
   | { type: 'file'; url?: string; data?: string; mimeType?: string; filename?: string };
 
-/**
- * A single conversation message.
- *
- * Messages are the core data structure flowing through the entire library.
- * They can carry text or multi-modal content, tool calls (model → tools),
- * tool results (tools → model), and annotations for citations or warnings.
- */
+/** A conversation message. */
 export interface Message {
   id: ID;
   role: MessageRole;
-  /** Plain text, or an ordered list of multi-modal content parts. */
+  /** Plain text, or an ordered list of multi-modal parts. */
   content: string | ContentPart[];
   createdAt?: Date;
-  /** Tool calls the model requested in this message (assistant messages only). */
+  /** Tool calls the model requested (assistant messages). */
   toolCalls?: ToolCall[];
-  /** Results of tool executions fed back to the model (tool messages only). */
+  /** Results of executed tools (tool messages). */
   toolResults?: ToolResult[];
-  /** Arbitrary metadata for framework bindings or persistence layers. */
   annotations?: Annotation[];
-  /** Opaque metadata bag — use for custom fields without breaking the type. */
+  /** Free-form data for your app or persistence layer. */
   metadata?: Record<string, unknown>;
   /**
-   * Reasoning/thinking blocks produced by the model for this message, if
-   * the provider supports extended thinking. Preserve and re-send verbatim
-   * (including `signature`) on subsequent turns — Anthropic requires this
-   * for tool-use continuation with extended thinking enabled.
+   * Reasoning/thinking blocks from the model. Send them back unchanged
+   * (including `signature`) on later turns; some models require that when
+   * reasoning is combined with tool use.
    */
   reasoning?: Array<{ text: string; signature?: string }>;
 }
 
-// ---------------------------------------------------------------------------
-// Tool System
-// ---------------------------------------------------------------------------
+// Tools
 
-/**
- * Schema for tool parameters.
- *
- * We accept Zod schemas (recommended) or raw JSON Schema objects
- * to keep the core package dependency-free.
- */
-export type ToolParameters = unknown; // Zod schema | JSON Schema
+/** Tool parameter schema, as a JSON Schema object. Sent to the backend as-is. */
+export type ToolParameters = unknown;
 
-/**
- * Definition of a tool the model can call.
- *
- * Tools are registered before a chat request and the model may choose
- * to invoke them during generation. The `execute` function runs on the
- * client side (or server if configured).
- */
+/** A tool the model may call. */
 export interface ToolDefinition<TPayload = Record<string, unknown>> {
-  /** Unique name used to identify the tool (e.g. "get_weather", "search_docs"). */
+  /** Unique name, e.g. `get_weather`. */
   name: string;
-  /** Human-readable description — the model uses this to decide when to call. */
+  /** What the tool does — the model uses this to decide when to call it. */
   description: string;
-  /** Parameter schema (Zod schema or JSON Schema). */
   parameters?: ToolParameters;
-  /**
-   * Client-side execution function.
-   * Receives the parsed arguments and returns a result (or throws).
-   * If omitted, the tool call is rendered for the developer to handle.
-   */
+  /** Optional client-side implementation. */
   execute?: (args: TPayload) => Promise<unknown> | unknown;
 }
 
-/**
- * A request from the model to invoke a tool.
- *
- * Tool calls appear in assistant messages during streaming or after completion.
- * The `arguments` field is a JSON string that must be parsed before execution.
- */
+/** A tool invocation requested by the model. */
 export interface ToolCall {
   id: ID;
   type: 'function';
   function: {
     name: string;
-    /** JSON-encoded arguments string. Parse with JSON.parse(). */
+    /** JSON-encoded arguments; parse with `JSON.parse`. */
     arguments: string;
   };
 }
 
-/**
- * The result of executing a tool call, fed back to the model.
- */
+/** The outcome of running a tool, sent back to the model. */
 export interface ToolResult {
-  /** Matches the ToolCall.id this result belongs to. */
+  /** The `ToolCall.id` this result answers. */
   toolCallId: ID;
-  /** Matches the ToolCall.function.name. */
   toolName: string;
-  /** The return value of the tool execution (serializable). */
+  /** The tool's (serializable) return value. */
   result: unknown;
-  /** If the tool threw an error, it is captured here. */
+  /** Set if the tool threw. */
   error?: Error;
 }
 
-// ---------------------------------------------------------------------------
-// Streaming Protocol
-// ---------------------------------------------------------------------------
+// Streaming protocol
 
 /**
- * Every stream event in CogniKit's protocol has one of these types.
+ * Everything a stream can emit. Switch on `type` to narrow.
  *
- * This is a discriminated union — switch on `type` for full type narrowing.
- * The SSE parser emits these chunks in order as the model generates.
+ * Chunks that carry `index` belong to one completion choice when the
+ * backend streams several; it is absent or `0` in the usual single-choice case.
  */
 export type StreamChunk =
   | TextDeltaChunk
@@ -163,236 +102,140 @@ export type StreamChunk =
   | MetadataChunk
   | ReasoningDeltaChunk;
 
-/** A piece of generated text content. */
+/** A piece of answer text — concatenate deltas to build the message. */
 export interface TextDeltaChunk {
   type: 'text-delta';
-  /** Incremental text — concatenate with previous deltas to build the message. */
   textDelta: string;
-  /**
-   * Which completion choice/candidate this chunk belongs to, for providers
-   * that can stream more than one (e.g. OpenAI's `n` parameter, Gemini's
-   * multiple candidates). Absent or `0` for the common single-choice case.
-   */
   index?: number;
 }
 
-/** An incremental chunk of tool call argument JSON. */
+/** A piece of a tool call's JSON arguments — append to that call's `arguments`. */
 export interface ToolCallDeltaChunk {
   type: 'tool-call-delta';
   toolCallId: ID;
-  /** Partial JSON string — concatenate with previous deltas for the full arguments. */
   delta: string;
-  /**
-   * The provider's own raw correlation key for this call slot (e.g. OpenAI's
-   * `tool_calls[].index`, Anthropic's content block `index`) — used
-   * internally to resolve `toolCallId` across chunks that only carry an
-   * index, not the real id. Exposed for debugging; consumers should key off
-   * `toolCallId`, not this field.
-   */
-  providerIndex?: string;
-  /** Which completion choice/candidate this chunk belongs to. See `TextDeltaChunk.index`. */
   index?: number;
 }
 
-/** A complete tool call issued by the model. */
+/** A tool call starts. Its `arguments` may be empty and filled in by deltas. */
 export interface ToolCallChunk {
   type: 'tool-call';
   toolCall: ToolCall;
-  /** See `ToolCallDeltaChunk.providerIndex`. */
-  providerIndex?: string;
-  /** Which completion choice/candidate this chunk belongs to. See `TextDeltaChunk.index`. */
   index?: number;
 }
 
-/** The result of a tool execution, sent back to the model or displayed. */
+/** A tool result, sent by the backend or shown in the UI. */
 export interface ToolResultChunk {
   type: 'tool-result';
   toolResult: ToolResult;
 }
 
-/** An error encountered during streaming. */
+/** Something went wrong. The stream reports errors as chunks; it never throws. */
 export interface ErrorChunk {
   type: 'error';
-  /** Human-readable error message. */
   error: string;
-  /** Optional machine-readable error code. */
+  /** Machine-readable code, e.g. `STREAM_ERROR`, `STREAM_INTERRUPTED`, `API_ERROR`. */
   code?: string;
 }
 
-/** The stream has finished. */
+/** The model stopped (for one choice, when `index` is set). */
 export interface FinishChunk {
   type: 'finish';
-  /** Why the model stopped: natural stop, token limit, tool call, or error. */
   finishReason: 'stop' | 'length' | 'tool-calls' | 'error' | 'content-filter';
-  /** Usage statistics for the request (if provided by the API). */
   usage?: CompletionUsage;
-  /** Which completion choice/candidate finished. See `TextDeltaChunk.index`. */
   index?: number;
 }
 
-/** Arbitrary metadata emitted during the stream. */
+/**
+ * Anything else worth surfacing: model info, retry notices
+ * (`event: 'retry'`), or usage sent separately from the finish
+ * (`event: 'usage'`).
+ */
 export interface MetadataChunk {
   type: 'metadata';
   metadata: Record<string, unknown>;
 }
 
-/**
- * A piece of the model's reasoning/thinking trace (Anthropic's extended
- * thinking, OpenAI/DeepSeek-style `reasoning_content`), distinct from the
- * final answer text.
- */
+/** A piece of the model's reasoning/thinking, separate from the answer text. */
 export interface ReasoningDeltaChunk {
   type: 'reasoning-delta';
-  /** Incremental reasoning text — concatenate with previous deltas. */
   textDelta: string;
   /**
-   * Present only on the final delta of a reasoning block (Anthropic's
-   * `signature_delta`). Must be preserved and replayed verbatim on the
-   * corresponding `Message.reasoning` entry if this block is sent back to
-   * the model on a later turn — Anthropic requires it for tool-use
-   * continuation with extended thinking enabled.
+   * Set on the chunk that closes a reasoning block, if the model signs its
+   * reasoning. Keep it with the block in `Message.reasoning`.
    */
   signature?: string;
-  /** Which completion choice/candidate this chunk belongs to. See `TextDeltaChunk.index`. */
   index?: number;
 }
 
-// ---------------------------------------------------------------------------
-// Usage & Completion
-// ---------------------------------------------------------------------------
-
-/** Token usage statistics for a completion request. */
+/** Token counts for a request. */
 export interface CompletionUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
 }
 
-/** The final result of a completed chat request. */
+/** The result `runChat()` resolves with. */
 export interface ChatResponse {
   id: ID;
   message: Message;
   finishReason: FinishChunk['finishReason'];
   usage?: CompletionUsage;
-  /** Raw response for debugging. */
   rawResponse?: unknown;
 }
 
-// ---------------------------------------------------------------------------
-// Provider & Configuration
-// ---------------------------------------------------------------------------
+// Request options
 
-/**
- * Protocol-agnostic provider configuration.
- *
- * CogniKit is provider-agnostic — this object describes *where* to send
- * requests, not *which* model provider to use. Your backend handles
- * provider routing.
- */
-export interface Provider {
-  /** Full URL to the chat completions endpoint. */
-  api: string;
-  /** Custom headers (Authorization, etc.) sent with every request. */
-  headers?: Record<string, string>;
-  /** Custom fetch implementation (useful for middleware, testing, or edge runtimes). */
-  fetch?: typeof fetch;
-}
-
-/**
- * Options for initiating a streaming chat request.
- *
- * This is the primary configuration object passed to the streaming pipeline
- * and ultimately to framework-specific hooks like useChat().
- */
+/** Options for a chat request, shared by `streamChat()` and `runChat()`. */
 export interface ChatOptions {
-  /** Provider API endpoint. */
+  /** Your backend's chat endpoint. */
   api: string;
-  /** Model identifier (e.g. "gpt-4o", "claude-sonnet-4-20250514"). */
+  /** Model id, passed through to the backend. */
   model?: string;
-  /** Conversation history — typically the caller manages this array. */
+  /** The full conversation so far. */
   messages: Message[];
-  /** Tools available for the model to call. */
   tools?: ToolDefinition[];
-  /** System prompt that guides the model's behavior. */
   system?: string;
-  /** Maximum tokens to generate. */
   maxTokens?: number;
-  /** Sampling temperature (0-2). Lower = more deterministic. */
+  /** 0–2; lower is more deterministic. */
   temperature?: number;
-  /** Nucleus sampling — consider tokens comprising the top P probability mass. */
   topP?: number;
-  /** One or more sequences where generation should stop. */
   stop?: string | string[];
-  /** Penalize tokens that have already appeared, encouraging new topics. */
   presencePenalty?: number;
-  /** Penalize tokens by how often they've already appeared, discouraging repetition. */
   frequencyPenalty?: number;
-  /** Seed for (best-effort) deterministic sampling. */
+  /** Best-effort deterministic sampling. */
   seed?: number;
-  /** Constrain the response format — plain text, JSON object, or a JSON Schema. */
   responseFormat?:
     | { type: 'text' }
     | { type: 'json_object' }
     | { type: 'json_schema'; schema: unknown };
-  /** Control whether/which tool the model must call. */
   toolChoice?: 'auto' | 'none' | 'required' | { type: 'function'; name: string };
   /**
-   * Request a streaming (default) or plain, non-streaming response.
-   * `streamChat()`/`runChat()` always yield/return the same `StreamChunk`
-   * shapes either way — a non-streaming response is decoded into the same
-   * chunks in one batch rather than incrementally.
+   * `false` requests a plain JSON response. You still get the same chunks,
+   * just all at once instead of incrementally. Default `true`.
    */
   stream?: boolean;
-  /** Custom HTTP headers for this specific request. */
   headers?: Record<string, string>;
-  /** AbortSignal for cancelling an in-flight request. */
+  /**
+   * Cookie handling for the request, passed to `fetch`. Set `'include'` to
+   * send cookies to a backend on another origin (it must allow credentials
+   * in its CORS headers). Default: the `fetch` default (`'same-origin'`).
+   */
+  credentials?: RequestCredentials;
+  /**
+   * Longest silence allowed from the backend, in ms — while waiting for the
+   * response and between bytes of the stream. On expiry the request is
+   * aborted: before any output it is retried like a network error; after
+   * output the stream ends with a `STREAM_INTERRUPTED` error. Backends can
+   * send `: keep-alive` comments during long pauses. Default 60000; `0`
+   * disables it.
+   */
+  timeout?: number;
   abortSignal?: AbortSignal;
 }
 
-// ---------------------------------------------------------------------------
-// Streaming Pipeline
-// ---------------------------------------------------------------------------
-
-/**
- * Configuration for the streaming pipeline.
- *
- * This is the lower-level API used internally by hooks and components.
- * Most consumers use ChatOptions or framework hooks instead.
- */
-export interface StreamingOptions {
-  provider: Provider;
-  signal?: AbortSignal;
-  /** Called for every parsed stream chunk. */
-  onChunk?: (chunk: StreamChunk) => void;
-  /** Called on non-recoverable errors. */
-  onError?: (error: Error) => void;
-  /** Called when the stream ends (success or error). */
-  onFinish?: () => void;
-}
-
-/**
- * A stream reader that yields parsed chunks.
- *
- * Framework bindings consume this interface to adapt streaming
- * to framework-specific reactive primitives (React hooks, Vue composables, etc.).
- */
-export interface StreamReader {
-  /** Returns an async iterable of parsed stream chunks. */
-  read(): AsyncIterable<StreamChunk>;
-}
-
-// ---------------------------------------------------------------------------
-// State Machine Lifecycle
-// ---------------------------------------------------------------------------
-
-/**
- * The lifecycle states of a streaming chat request.
- *
- * Used by state machines (XState v5) to track request progress.
- */
+/** Lifecycle of a streaming request. */
 export type StreamingState = 'idle' | 'connecting' | 'streaming' | 'aborted' | 'error' | 'done';
 
-/**
- * The lifecycle states of a tool call execution.
- */
+/** Lifecycle of a tool call's execution. */
 export type ToolCallState = 'pending' | 'executing' | 'success' | 'error';

@@ -1,11 +1,6 @@
-// @cognikit/core - Core types, streaming primitives, and utilities
-// for the CogniKit ecosystem.
+// Public API of @cognikit/core.
 
-export const VERSION = '0.1.3';
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+export const VERSION = '0.1.4';
 
 export type {
   // Primitives
@@ -33,22 +28,14 @@ export type {
   // Usage & Completion
   CompletionUsage,
   ChatResponse,
-  // Provider & Configuration
-  Provider,
+  // Request options
   ChatOptions,
-  // Streaming Pipeline
-  StreamingOptions,
-  StreamReader,
   // State Machine Lifecycle
   StreamingState,
   ToolCallState,
 } from './types.js';
 
 export { getTextContent } from './content.js';
-
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
 
 export type {
   SSEEvent,
@@ -59,20 +46,16 @@ export type {
   StreamMiddleware,
   RequestContext,
   RequestTransform,
-  StreamDecoder,
 } from './stream/index.js';
 export {
   // SSE parsing
   parseSSEStream,
-  // Chunk decoding + adapters
+  // Protocol decoding
   readStreamChunks,
   readStreamChunksWithCallback,
   collectStreamChunks,
   decodeChunk,
-  decodeOpenAIChunk,
-  decodeAnthropicChunk,
-  decodeGeminiChunk,
-  decodeCogniKitChunk,
+  decodeResponse,
   // Retry
   isRetryableError,
   calculateBackoff,
@@ -80,6 +63,7 @@ export {
   // Full pipeline
   streamChat,
   runChat,
+  DEFAULT_TIMEOUT,
   // Middleware
   authMiddleware,
   debugMiddleware,
@@ -88,14 +72,8 @@ export {
   defaultDedupKey,
 } from './stream/index.js';
 
-// ---------------------------------------------------------------------------
-// State Machines
-// ---------------------------------------------------------------------------
-
 export type {
   ChatMachineContext,
   ChatMachineEvent,
-  StreamMachineContext,
-  StreamMachineEvent,
 } from './state/index.js';
-export { chatMachine, streamMachine } from './state/index.js';
+export { chatMachine } from './state/index.js';

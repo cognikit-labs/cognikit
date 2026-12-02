@@ -29,7 +29,7 @@ Developers choose CogniKit to ship faster. If the library gets in the way, force
 ## 2. Accessibility by Default (WCAG 2.1 AA)
 
 ### What It Means
-Every component ships with proper ARIA attributes, keyboard navigation, focus management, and screen reader support. Accessibility is not optional, not a plugin, and not something you opt into — it's on by default.
+Every component we ship must have proper ARIA attributes, keyboard navigation, focus management, and screen reader support. Accessibility is not optional, not a plugin, and not something you opt into — it's on by default. (No components exist yet; this is the bar the first ones must meet.)
 
 ### Why It Matters
 AI-powered interfaces introduce novel interaction patterns that can be deeply inaccessible if not handled carefully. Streaming text, tool call states, and voice interactions all need thoughtful a11y design.
@@ -82,7 +82,7 @@ Headless architecture enables:
 - Testing logic independently of the DOM
 
 ### How We Implement It
-- **Hooks return state and handlers, not JSX**: `useChat()` returns `{ messages, send, abort, isLoading }`
+- **Hooks return state and handlers, not JSX**: `useChat()` (planned) returns `{ messages, send, stop, status }`
 - **Headless components**: a `Chat` component that manages context and children without imposing markup
 - **Framework-agnostic core**: `@cognikit/core` has zero DOM dependencies and runs in Node.js, Deno, and Bun
 
@@ -117,7 +117,7 @@ The reactive framework landscape evolves quickly. React, Vue, Svelte, Solid, and
 ## 6. React-First UI
 
 ### What It Means
-Our primary UI package, `@cognikit/react`, delivers the best-in-class experience for React developers. We embrace React idioms — hooks, context, suspense, and server components — and optimize for the React ecosystem.
+Our React binding, `@cognikit/core/react`, delivers the best-in-class experience for React developers. We embrace React idioms — hooks, context, suspense, and server components — and optimize for the React ecosystem.
 
 ### Why It Matters
 React remains the dominant UI framework for AI applications, especially in the Next.js and Vercel ecosystem. By going deep on React, we can provide a more polished, idiomatic experience than a lowest-common-denominator cross-framework approach.
@@ -139,7 +139,7 @@ React remains the dominant UI framework for AI applications, especially in the N
 ## 7. Production Ready APIs
 
 ### What It Means
-Every feature is designed for real-world production use from day one. This means built-in support for streaming, abort signals, retry logic, error boundaries, request deduplication, and caching.
+Every feature is designed for real-world production use from day one. This means built-in support for streaming, cancellation, retry logic, request deduplication, and clear errors — and, for components, error boundaries.
 
 ### Why It Matters
 AI applications have unique production challenges: long-running streams, flaky network connections, rate limits, and high latency. A library that only works on localhost with `console.log` debugging doesn't help anyone ship.
@@ -149,7 +149,7 @@ AI applications have unique production challenges: long-running streams, flaky n
 - **Automatic retry**: configurable retry with exponential backoff for transient failures
 - **Error boundaries**: component-level error isolation with recovery strategies
 - **Request deduplication**: in-flight dedup for concurrent calls with identical parameters
-- **Streaming-first design**: SSE and WebSocket support with incremental UI updates
+- **Streaming-first design**: server-sent events with incremental UI updates; off-spec data from the backend becomes a clear error, never a crash
 
 ### What We Avoid
 - Blocking the main thread during stream processing
@@ -169,7 +169,7 @@ AI-generated data is inherently unstructured. TypeScript is your first line of d
 ### How We Implement It
 - **`strict: true`** in every `tsconfig.json`
 - **Generics propagate** through hooks: `useToolCall<MyParams>()` returns typed params
-- **Zod schemas** for runtime validation of AI-generated structured data
+- **Runtime validation at the network boundary**: every chunk from the backend is checked against the protocol before it reaches typed code
 - **Discriminated unions** for message types, stream events, and tool call states
 - **`satisfies` and `as const`** used for exhaustive type narrowing
 - **No `any`** in public API signatures (internal use only where absolutely necessary)
@@ -191,8 +191,8 @@ Bundle size directly impacts page load performance. AI applications often run on
 
 ### How We Implement It
 - **Named exports only** (no default exports)
-- **Side-effect-free modules**: every file is marked `"sideEffects": false` in `package.json`
-- **Fine-grained entry points**: subpath exports (`@cognikit/react/chat`, `@cognikit/react/voice`) for direct imports
+- **Side-effect-free modules**: no code runs at import time beyond defining exports
+- **One entry point per package**: subpath exports only if a package grows large enough that tree shaking demonstrably fails
 - **No barrel re-exports that defeat tree shaking**: careful internal module structure
 - **ESM-first**: packages ship ES module builds as the primary format
 
@@ -212,7 +212,7 @@ Each package depends on as few external libraries as possible. When we do take a
 Every dependency is a liability: security vulnerabilities, breaking changes, version conflicts, and bundle bloat. A lean dependency tree means faster installs, fewer CVEs, and easier upgrades.
 
 ### How We Implement It
-- **Zero-dependency core**: `@cognikit/core` aims for zero runtime dependencies
+- **Lean core**: `@cognikit/core` has one runtime dependency (`xstate`); adding another needs a strong reason
 - **Peer dependencies**: framework-specific packages (`react`, `vue`) are peer deps, not bundled
 - **Evaluated dependencies**: every proposed dependency is reviewed for bundle impact, maintenance status, and API stability
 - **Vendored small utilities**: tiny helper functions are written in-house rather than pulling in a package

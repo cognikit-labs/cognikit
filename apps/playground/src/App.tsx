@@ -1,154 +1,198 @@
-import { useEffect, useState } from 'react';
+import type { Message, StreamMiddleware, ToolCall } from '@cognikit/core';
+import { useChat } from '@cognikit/core/react';
+import { type FormEvent, useState } from 'react';
 
-interface PackageInfo {
-  name: string;
-  version: string;
-  description: string;
+/** Reference-backend scenarios (apps/reference-backend). */
+const SCENARIOS = [
+  { id: 'echo', hint: 'Streams your message back' },
+  { id: 'tools', hint: 'Calls get_weather, then answers with the result' },
+  { id: 'reasoning', hint: 'Reasoning first, then the answer' },
+  { id: 'slow', hint: 'Ten seconds of output - try Stop' },
+  { id: 'flaky', hint: 'First request fails with 503; the retry succeeds' },
+  { id: 'keepalive', hint: 'Long pause with keep-alive comments' },
+  { id: 'stall', hint: 'Goes silent; the timeout ends it' },
+  { id: 'error', hint: 'Backend sends an error mid-reply' },
+  { id: 'invalid', hint: 'Backend breaks the protocol' },
+] as const;
+
+const TIMEOUT_MS = 3000;
+
+/** The pretend browser-side tool. */
+function getWeather(call: ToolCall) {
+  const { city } = JSON.parse(call.function.arguments || '{}') as { city?: string };
+  return { city, tempC: 18 };
 }
 
-const PACKAGE_LIST: Omit<PackageInfo, 'version'>[] = [
-  { name: '@cognikit/core', description: 'Types, streaming pipeline, state machines' },
-  {
-    name: '@cognikit/react',
-    description: 'Hooks and components: chat, artifacts, voice (roadmap)',
-  },
-  { name: '@cognikit/agents', description: 'Tool calling, planning, memory, workflows (roadmap)' },
-  { name: '@cognikit/devtools', description: 'Inspector, debugger, observability (roadmap)' },
-];
-
-async function resolvePackageVersion(pkg: Omit<PackageInfo, 'version'>): Promise<PackageInfo> {
-  try {
-    const mod = await import(/* @vite-ignore */ `${pkg.name}/package.json`);
-    return { ...pkg, version: mod.version ?? 'workspace' };
-  } catch {
-    // Package may not be built yet – fallback gracefully
-    return { ...pkg, version: '—' };
-  }
-}
-
-export default function App() {
-  const [packages, setPackages] = useState<PackageInfo[]>([]);
+export function App() {
+  const [scenario, setScenario] = useState<string>('echo');
+  const [autoTools, setAutoTools] = useState(true);
   const [input, setInput] = useState('');
-  const [response, setResponse] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [log, setLog] = useState<string[]>([]);
 
-  useEffect(() => {
-    void Promise.all(PACKAGE_LIST.map(resolvePackageVersion)).then(setPackages);
-  }, []);
-
-  const handleSend = () => {
-    if (!input.trim()) return;
-
-    setLoading(true);
-    setResponse('');
-
-    // Simulate a streaming response
-    const demoResponse =
-      'This is a demo response from the CogniKit Playground. In production, this would stream tokens from your configured AI provider using @cognikit/core and @cognikit/react.';
-
-    let i = 0;
-    const interval = setInterval(() => {
-      i++;
-      setResponse(demoResponse.slice(0, i * 3));
-      if (i * 3 >= demoResponse.length) {
-        clearInterval(interval);
-        setLoading(false);
-      }
-    }, 30);
+  // Middleware sees every chunk before useChat does — used here for the inspector.
+  const logChunks: StreamMiddleware = {
+    name: 'inspector',
+    transformChunk(chunk) {
+      setLog((lines) => [...lines, JSON.stringify(chunk)]);
+    },
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
+  const chat = useChat({
+    api: `/api/chat?scenario=${scenario}`,
+    timeout: TIMEOUT_MS,
+    middleware: [logChunks],
+    onToolCall: ({ toolCall }) => (autoTools ? getWeather(toolCall) : undefined),
+  });
+  const { messages, status, error, usage, pendingToolCalls } = chat;
+  const busy = status === 'connecting' || status === 'streaming';
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    const text = input.trim();
+    if (!text || busy) return;
+    setInput('');
+    setLog([]);
+    chat.send(text);
+  }
 
   return (
-    <div className="app-shell">
-      {/* Header */}
+    <div className="app">
       <header className="header">
-        <div className="header-badge">Playground</div>
-        <h1 className="header-title">CogniKit</h1>
-        <p className="header-subtitle">
-          Experiment with CogniKit packages in real time. Test providers, hooks, and streaming
-          responses.
+        <h1>CogniKit Playground</h1>
+        <p>
+          <code>useChat</code> from <code>@cognikit/core/react</code> against the reference backend.
+          Timeout {TIMEOUT_MS / 1000} s.
         </p>
       </header>
 
-      {/* Workspace Packages */}
-      <section className="card">
-        <h2 className="card-title">Workspace Packages</h2>
-        <p className="card-subtitle">Packages available in this monorepo workspace.</p>
-        <div className="table-wrapper">
-          <table>
-            <thead>
-              <tr>
-                <th>Package</th>
-                <th>Version</th>
-                <th>Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              {packages.map((pkg) => (
-                <tr key={pkg.name}>
-                  <td>
-                    <code>{pkg.name}</code>
-                  </td>
-                  <td>
-                    {pkg.version === '—' ? (
-                      <span className="version-na">not built</span>
-                    ) : (
-                      <span className="version-badge">{pkg.version}</span>
-                    )}
-                  </td>
-                  <td>{pkg.description}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <div className="layout">
+        <section className="chat" aria-label="Conversation">
+          <div className="controls">
+            <label>
+              Scenario{' '}
+              <select
+                value={scenario}
+                onChange={(e) => setScenario(e.target.value)}
+                disabled={busy}
+              >
+                {SCENARIOS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.id} - {s.hint}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={autoTools}
+                onChange={(e) => setAutoTools(e.target.checked)}
+              />{' '}
+              Run tools automatically
+            </label>
+          </div>
 
-      {/* Demo Area */}
-      <section className="demo-area">
-        <h2 className="card-title">Try it out</h2>
-        <div className="demo-input-row">
-          <input
-            type="text"
-            className="demo-input"
-            placeholder="Type a message and press Enter..."
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          <button className="btn-send" onClick={handleSend} disabled={loading} type="button">
-            {loading ? '...' : 'Send →'}
-          </button>
-        </div>
-        <div className="response-area">
-          {response ? (
-            <p>{response}</p>
-          ) : (
-            <p className="response-placeholder">Responses will appear here...</p>
+          <ol className="messages" aria-live="polite">
+            {messages.map((m) => (
+              <MessageView key={m.id} message={m} />
+            ))}
+          </ol>
+
+          {error && <p className="error">Error: {error}</p>}
+          {status === 'aborted' && <p className="note">Stopped.</p>}
+          {pendingToolCalls.map((call) => (
+            <button
+              key={call.id}
+              type="button"
+              onClick={() => chat.addToolResult(call.id, getWeather(call))}
+            >
+              Approve {call.function.name} and continue
+            </button>
+          ))}
+
+          <form className="composer" onSubmit={onSubmit}>
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="What's the weather in Paris?"
+              aria-label="Message"
+            />
+            {busy ? (
+              <button type="button" onClick={chat.stop}>
+                Stop
+              </button>
+            ) : (
+              <button type="submit" disabled={!input.trim()}>
+                Send
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy || messages.length === 0}
+              onClick={() => {
+                setLog([]);
+                chat.retry();
+              }}
+            >
+              {status === 'done' ? 'Regenerate' : 'Retry'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                chat.reset();
+                setLog([]);
+              }}
+            >
+              Reset
+            </button>
+          </form>
+        </section>
+
+        <aside className="inspector" aria-label="Inspector">
+          <h2>
+            Status: <span className={`status status-${status}`}>{status}</span>
+          </h2>
+          {usage && (
+            <p>
+              Tokens: {usage.promptTokens} in, {usage.completionTokens} out
+            </p>
           )}
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="footer">
-        <p>
-          Built with{' '}
-          <a href="https://vitejs.dev" target="_blank" rel="noreferrer">
-            Vite
-          </a>{' '}
-          +{' '}
-          <a href="https://react.dev" target="_blank" rel="noreferrer">
-            React 19
-          </a>{' '}
-          • CogniKit Monorepo
-        </p>
-      </footer>
+          <h2>Chunks received</h2>
+          <ol className="log">
+            {log.map((line, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: an append-only log
+              <li key={i}>{line}</li>
+            ))}
+          </ol>
+        </aside>
+      </div>
     </div>
+  );
+}
+
+function MessageView({ message }: { message: Message }) {
+  const text = typeof message.content === 'string' ? message.content : '';
+  return (
+    <li className={`message message-${message.role}`}>
+      <span className="role">{message.role}</span>
+      {message.reasoning?.map((r, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: blocks never reorder
+        <p key={i} className="reasoning">
+          {r.text}
+          {r.signature && <span className="signed"> (signed)</span>}
+        </p>
+      ))}
+      {text && <p>{text}</p>}
+      {message.toolCalls?.map((call) => (
+        <p key={call.id} className="tool">
+          → {call.function.name}({call.function.arguments})
+        </p>
+      ))}
+      {message.toolResults?.map((r) => (
+        <p key={r.toolCallId} className="tool">
+          ← {r.toolName}: {JSON.stringify(r.result)}
+        </p>
+      ))}
+    </li>
   );
 }

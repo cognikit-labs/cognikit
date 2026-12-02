@@ -1,97 +1,50 @@
 /**
- * Retry configuration and exponential backoff logic for streaming requests.
- *
- * Implements a configurable retry strategy with exponential backoff
- * and jitter. Used by the streaming pipeline to transparently recover
- * from transient failures (network errors, rate limits, 5xx responses).
- *
- * Design decisions:
- * - Does NOT retry 4xx errors (client mistakes shouldn't be retried)
- * - Adds random jitter to prevent thundering herd on rate-limited APIs
- * - Caps total delay to prevent unbounded waiting
- * - Supports custom retry predicates for application-specific logic
+ * Retry policy for the pipeline: exponential backoff with full jitter,
+ * `Retry-After` support, and a default that retries network errors, 429 and
+ * 5xx but never other 4xx.
  */
 
-/** Configuration for the retry/backoff strategy. */
 export interface RetryConfig {
-  /** Maximum number of retry attempts (default: 3). */
+  /** Default 3. */
   maxRetries?: number;
-
-  /** Initial delay in milliseconds before the first retry (default: 1000ms). */
+  /** Delay before the first retry, in ms. Default 1000. */
   initialDelay?: number;
-
-  /** Maximum delay in milliseconds between retries (default: 30000ms). */
+  /** Cap on the backoff delay, in ms. Default 30000. */
   maxDelay?: number;
-
-  /**
-   * Multiplier applied to the delay on each subsequent retry.
-   * delay = min(initialDelay * backoffFactor^attempt, maxDelay).
-   * Default: 2 (standard exponential backoff).
-   */
+  /** Growth per attempt: `initialDelay * backoffFactor ** attempt`. Default 2. */
   backoffFactor?: number;
-
-  /**
-   * Ceiling applied to a server-provided `Retry-After` delay, separate from
-   * `maxDelay` (which only bounds our own jittered exponential backoff).
-   * Default: 120000ms (2 minutes).
-   */
+  /** Cap on a server's `Retry-After` delay, in ms. Default 120000. */
   maxRetryAfterDelay?: number;
-
-  /**
-   * Custom predicate to decide if a given error is retryable.
-   * Return `true` to retry, `false` to give up immediately.
-   *
-   * Default behavior (when not provided):
-   * - Network errors (TypeError from fetch): retryable
-   * - HTTP 429 (Rate Limit): retryable
-   * - HTTP 5xx (Server Error): retryable
-   * - Everything else: non-retryable
-   */
+  /** Decide whether to retry. Defaults to `isRetryableError`. */
   retryOn?: (error: RetryableError) => boolean;
 }
 
-/** Structured error type for retry decisions. */
+/** What a retry decision gets to look at. */
 export interface RetryableError {
-  /** The original error message. */
   message: string;
-  /** HTTP status code if the error came from a response (undefined for network errors). */
+  /** HTTP status; undefined for network errors. */
   status?: number;
-  /**
-   * Explicit retry override. `false` forces no retry regardless of `status`
-   * (e.g. a non-retryable 4xx); `undefined` defers to status-based rules.
-   */
+  /** `false` forces no retry regardless of `status`. */
   retryable?: boolean;
-  /** Server-requested delay (from a `Retry-After` header), in milliseconds. */
+  /** Delay the server asked for via `Retry-After`, in ms. */
   retryAfterMs?: number;
-  /** The original error object for inspection. */
   cause?: unknown;
 }
 
-/**
- * Determine whether an error is retryable using the default rules.
- * Exported so custom `retryOn` predicates can delegate to it.
- */
+/** Default policy: retry network errors (no status), 429 and 5xx. */
 export function isRetryableError(error: RetryableError): boolean {
-  // Network errors (fetch throws TypeError when network is unreachable)
   if (error.status === undefined) {
     return true;
   }
-
-  // Rate limiting — always retry (server asked us to back off)
   if (error.status === 429) {
     return true;
   }
-
-  // Server errors — transient, worth retrying
   if (error.status >= 500 && error.status < 600) {
     return true;
   }
-
-  // Client errors (4xx except 429) — non-retryable
   return false;
 }
 
-/** Default retry configuration. */
 export const DEFAULT_RETRY_CONFIG: Required<Omit<RetryConfig, 'retryOn'>> = {
   maxRetries: 3,
   initialDelay: 1000,
@@ -101,22 +54,11 @@ export const DEFAULT_RETRY_CONFIG: Required<Omit<RetryConfig, 'retryOn'>> = {
 };
 
 /**
- * Calculate the delay for a given retry attempt.
+ * Delay before retry number `attempt` (0-based), in ms.
  *
- * If the server provided an explicit `Retry-After` delay (`retryAfterMs`),
- * that value is honored directly (capped at `maxRetryAfterDelay`, no
- * jitter — the server already told us exactly how long to wait). Otherwise
- * falls back to exponential backoff with full jitter:
- *
- * delay = random(0, min(maxDelay, initialDelay * backoffFactor^attempt))
- *
- * Full jitter spreads retries evenly across the backoff window, preventing
- * thundering herd problems.
- *
- * @param attempt - Zero-based retry attempt number (0 = first retry)
- * @param config - Retry configuration
- * @param retryAfterMs - Server-requested delay, if any (from a `Retry-After` header)
- * @returns Delay in milliseconds
+ * A server-provided `retryAfterMs` is used as-is (capped). Otherwise it is
+ * a random value in `[0, min(maxDelay, initialDelay * backoffFactor ** attempt))`
+ * — "full jitter", which spreads out clients retrying at the same time.
  */
 export function calculateBackoff(
   attempt: number,
@@ -129,16 +71,12 @@ export function calculateBackoff(
   }
   const exponentialDelay = config.initialDelay * config.backoffFactor ** attempt;
   const cappedDelay = Math.min(exponentialDelay, config.maxDelay);
-  // Full jitter: random between 0 and cappedDelay
   return Math.floor(Math.random() * cappedDelay);
 }
 
 /**
- * Parse a `Retry-After` header value into milliseconds.
- *
- * Supports both forms defined by the HTTP spec: a number of delay-seconds
- * (`"120"`) and an HTTP-date (`"Wed, 21 Oct 2026 07:28:00 GMT"`). Returns
- * `undefined` if the header is missing or unparseable.
+ * Parse a `Retry-After` header (seconds, or an HTTP date) into ms.
+ * Returns `undefined` if missing or unparseable.
  */
 export function parseRetryAfter(header: string | null | undefined): number | undefined {
   if (!header) return undefined;
@@ -156,18 +94,21 @@ export function parseRetryAfter(header: string | null | undefined): number | und
   return undefined;
 }
 
-/**
- * Sleep for a given number of milliseconds.
- * Returns a promise that resolves after the delay.
- * Does NOT throw on AbortSignal (caller handles cancellation).
- */
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Wait `ms`, or less if `signal` aborts first. Never rejects. */
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
-/**
- * Create a RetryableError from a fetch Response.
- */
+/** An Error for a failed HTTP response, carrying `status` and `retryAfterMs`. */
 export function errorFromResponse(response: Response, body: string): RetryableError {
   const retryAfterMs = parseRetryAfter(response.headers?.get?.('retry-after'));
   return Object.assign(
@@ -177,14 +118,8 @@ export function errorFromResponse(response: Response, body: string): RetryableEr
 }
 
 /**
- * Create a RetryableError from a thrown exception (e.g., TypeError from fetch,
- * or the classified Error thrown by `validateResponse`).
- *
- * Preserves `.status`/`.retryable`/`.retryAfterMs` if already attached to the
- * error (e.g. by `validateResponse`'s non-retryable-4xx path or by
- * `errorFromResponse` above) — these must survive the round-trip through a
- * thrown exception so `streamCore`'s retry decision sees the real values
- * instead of always falling back to "network error, always retry."
+ * Turn anything thrown into a `RetryableError`, keeping `status`,
+ * `retryable` and `retryAfterMs` if the error already carries them.
  */
 export function errorFromException(err: unknown): RetryableError {
   if (err instanceof Error) {

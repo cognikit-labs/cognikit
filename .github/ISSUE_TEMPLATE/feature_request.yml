@@ -38,12 +38,8 @@ body:
       description: Which packages would this feature affect?
       options:
         - label: "@cognikit/core"
-        - label: "@cognikit/react"
-        - label: "@cognikit/vue"
-        - label: "@cognikit/svelte"
-        - label: "@cognikit/utils"
-        - label: "@cognikit/types"
-        - label: "@cognikit/docs"
+        - label: "@cognikit/core/react (useChat)"
+        - label: "Docs / playground"
 
   - type: textarea
     id: additional-context

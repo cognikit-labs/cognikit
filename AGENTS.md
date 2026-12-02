@@ -1,210 +1,85 @@
 # AGENTS.md — CogniKit Development Guide
 
-> This file is the entry point for AI coding agents (Claude, Gemini, Copilot, etc.)
-> working on CogniKit. It describes the project, current state, conventions, and
-> what to work on next. **Keep it updated after every meaningful change.**
+Entry point for AI coding agents working on CogniKit. **Keep it current after every meaningful change.**
 
----
+## What this is
 
-## Project Overview
+CogniKit is the frontend half of AI chat **for apps that bring their own backend**. The frontend sends the conversation to the app's backend (any language); the backend runs whatever model or agent it wants and streams the reply back in the [CogniKit protocol](./docs/protocol.md). `@cognikit/core` sends the request, decodes and validates the stream into typed `StreamChunk`s, and assembles the reply.
 
-**CogniKit** is a modular, open-source toolkit for building AI-powered user interfaces.
-It provides framework-agnostic core utilities (streaming, types, state machines) and
-a rich set of React hooks and components (chat, voice, tool calling, artifacts).
+**Direction:** CogniKit does not decode provider formats (OpenAI, Anthropic, Gemini, …) and never calls providers. Supporting them means chasing each vendor's changes; the backend owns that. Keep the protocol small, documented and stable — `docs/protocol.md` is the contract, and changing it is a breaking change.
 
-- **Monorepo tool**: pnpm workspaces + Turborepo
-- **Language**: Strict TypeScript 5.8, `moduleResolution: "bundler"`
-- **Lint/Format**: Biome (flat config)
-- **Test**: Vitest
-- **Versioning**: Changesets with independent package versioning
-- **CI**: GitHub Actions (lint, then typecheck/test/build/changeset-check/size in parallel; release is manual — see [ADR 0004](./docs/adr/0004-release-strategy.md))
+- pnpm workspaces + Turborepo, strict TypeScript 5.8 (`moduleResolution: "bundler"`)
+- Biome for lint and format, Vitest for tests, Changesets for versioning
+- CI: lint, then typecheck/test/build/changeset-check/size in parallel. Release is manual — see [ADR 0004](./docs/adr/0004-release-strategy.md)
 
----
+## Current state
 
-## Current Phase: 1 — Core Runtime ✅ (complete)
+| Package | State |
+|---|---|
+| `packages/core` — `@cognikit/core` | Published (0.1.x). The only package. Main entry is framework-free; `@cognikit/core/react` (`src/react/`) adds the `useChat` hook. |
+| `apps/reference-backend` | Dependency-free Node server speaking the protocol, with scripted scenarios (tools, errors, stalls, …). Hosts the end-to-end tests. Never published. |
+| `apps/playground` | Vite chat page built on `useChat` against the reference backend. |
 
-**Goal**: Build the framework-agnostic `@cognikit/core` package.
+Framework bindings are **subpaths of `@cognikit/core`**, not separate packages (ADR 0008 amendment). Agents, models and keys belong to the app's backend, so there is no `@cognikit/agents`. See [ROADMAP.md](./ROADMAP.md) for what's planned and [ADR 0008](./docs/adr/0008-bring-your-own-backend.md) for why. Create a package only when real code goes into it.
 
-### Completed in Phase 1
+## How core works
 
-| Item | Details |
-|------|---------|
-| ✅ Core types | `Message` (string or multi-modal `ContentPart[]` content), `ToolCall`, `ToolResult`, `StreamChunk` (8-way union incl. `reasoning-delta`), `Provider`, `ChatOptions` (incl. generation params, `stream: false`), lifecycle states — `packages/core/src/types.ts` |
-| ✅ SSE parser | Low-level SSE parsing: `parseSSEStream()` — handles partial lines (including mid-UTF-8-byte splits, via a persisted streaming `TextDecoder`), CR/LF/CRLF, comments, multi-line data, mid-stream abort via `AbortSignal` — `packages/core/src/stream/sse-parser.ts` |
-| ✅ Chunk decoder | Typed chunk decoding: `readStreamChunks()` — auto-detects provider format via adapter registry (OpenAI, Anthropic, Gemini, CogniKit), decodes parallel tool calls and multiple completion choices/candidates per event, resolves Anthropic's tool-call/delta ID correlation — `packages/core/src/stream/chunk-decoder.ts` |
-| ✅ Streaming pipeline | `runChat()` push API (callbacks, auto-assembly, abort) + `streamChat()` pull API (async iterable). Fetch → retry → SSE decode, or non-streaming JSON decode when `stream: false` — `packages/core/src/stream/pipeline.ts` |
-| ✅ Retry with backoff | Exponential backoff + full jitter, `Retry-After` header support (delta-seconds and HTTP-date), configurable retry predicates — `packages/core/src/stream/retry.ts` |
-| ✅ Middleware system | Request/chunk/error interception, built-in auth + debug middleware — `packages/core/src/middleware.ts` |
-| ✅ Request deduplication | In-flight request caching, chunk buffering for concurrent consumers — `packages/core/src/dedup.ts` |
-| ✅ State machines | XState v5 chat and stream lifecycle machines (incl. reasoning buffer) — `packages/core/src/state/*.ts` |
-| ✅ Provider adapters | Auto-detection of OpenAI, Anthropic (incl. extended thinking), Gemini, and CogniKit stream formats, plus non-streaming JSON response decoders — `packages/core/src/stream/adapters/*.ts`, `packages/core/src/stream/adapters/responses/*.ts` |
-| ✅ Recorded-fixture testing | Contract tests replay real captured provider SSE bytes with no network access; a `fast-check` fuzz suite re-fragments those bytes at random byte offsets to catch chunk-boundary bugs — `packages/core/src/__tests__/{contract,fuzz,fixtures/recorded}/` |
-| ✅ Tests | 250 tests across 20 files |
+One request, top to bottom (all paths under `packages/core/src`). The full walkthrough — every file, reading order, call chain, tests map, change recipes — is in [docs/codebase-guide.md](./docs/codebase-guide.md).
 
-See `.changeset/*.md` for the detailed per-change writeups of the real-world-gap fixes above (parallel tool calls/multi-choice, extended thinking, multi-modal content, generation params + non-streaming mode, retry classification + `Retry-After`) — each includes a `### Breaking Changes` section where applicable.
+1. **`stream/pipeline.ts`** — `streamChat()` builds the JSON request body (camelCase, per the protocol), applies request middleware, fetches, checks the HTTP status and retries transient failures (only before any output has been yielded). `runChat()` wraps it and resolves with the assembled reply.
+2. **`stream/sse-parser.ts`** — bytes → SSE events.
+3. **`stream/chunk-decoder.ts`** + **`stream/protocol.ts`** — SSE events → `StreamChunk`s. `protocol.ts` validates each chunk against the spec: off-spec data becomes an `error` chunk (`PARSE_ERROR`/`INVALID_CHUNK`), unknown types are skipped.
+4. **`stream/accumulate.ts`** — folds chunks into tool calls, reasoning blocks and usage. Shared by `runChat()` and `chatMachine`.
+5. **`state/chat-machine.ts`** — XState machine holding multi-turn chat state for UI bindings.
 
-### Remaining in Phase 1
+`types.ts` defines `Message` and `StreamChunk`. Optional add-ons: `middleware.ts`, `stream/retry.ts`, `dedup.ts`, and `decodeResponse` in `protocol.ts` (for `stream: false`).
 
-| # | Item | Status |
-|---|------|--------|
-| 10 | Push test coverage to 90%+ (re-check now that the suite has grown to 250 tests — not re-measured as part of this pass) | 📋 |
+### Two ways to consume a stream — keep both
 
----
+- `runChat()` — promise API for non-UI code; returns a `ChatResponse`.
+- `chatMachine` — state store for UI bindings, driven by `SEND`, `CHUNK` (each chunk from `streamChat()`), then `DONE`/`ERROR`/`ABORT`.
 
-## Package Map
+### React (`src/react/`, published as `@cognikit/core/react`)
 
-CogniKit revolves around five flagship packages — `core`, `react`, `agents`, `devtools`, and `create-cognikit` — rather than many small ones. UI features (chat, tool-call rendering, artifacts, voice, markdown, citations) all live in `@cognikit/react`; agentic features (tool registry/execution, planning, memory, workflows, tracing) all live in `@cognikit/agents`; developer tooling and observability live in `@cognikit/devtools`. See [ADR 0003](./docs/adr/0003-package-boundaries.md) and [ROADMAP.md](./ROADMAP.md) for the full rationale.
+- **`react/chat-store.ts`** — all of `useChat`'s logic, with no React import: a `chatMachine` actor driven by `streamChat()`, the draft reply, stop/retry, tool round trips (`onToolCall`, `addToolResult`, `maxSteps`), and a cached snapshot. Test behavior here, in Node.
+- **`react/use-chat.ts`** — a thin wrapper: creates the store once, subscribes with `useSyncExternalStore`, aborts on unmount.
+- **Rule:** only files under `src/react/` may import `react`. Enforced by a Biome override (`biome.json`, run by core's `lint` script from the repo root) and by `__tests__/react/main-entry.test.ts`. React is an optional peer dependency (18 or 19).
 
-```
-cognikit/
-├── apps/
-│   ├── docs/             # Documentation site (Vite + React)
-│   └── playground/       # Interactive demo app (Vite + React)
-├── packages/
-│   ├── core/             # ✅ ACTIVE — @cognikit/core (types, streaming, pipeline)
-│   ├── react/            # 📋 TODO — @cognikit/react (hooks, components, all UI)
-│   ├── agents/           # 📋 TODO — @cognikit/agents (tool calling, planning, memory, workflows)
-│   ├── devtools/         # 📋 TODO — @cognikit/devtools (inspector, debugger, observability)
-│   ├── utils/            # 📋 — @cognikit/utils (internal-only helpers)
-│   ├── shared/           # 📋 — @cognikit/shared (internal-only, private)
-│   ├── eslint-config/    # Internal shared ESLint config
-│   └── tsconfig/         # Internal shared TS config
-├── docs/
-│   ├── adr/              # Architecture Decision Records
-│   ├── architecture/     # Architecture docs
-│   └── contributing/     # Contributor guides
-└── .github/workflows/    # CI/CD (ci.yml: lint/typecheck/test/build/changeset-check/size; preview-docs.yml)
-```
+## Known gaps
 
-`create-cognikit`, the fifth flagship package (a CLI, not a `packages/*` library), does not exist yet — it ships in Phase 5 of the roadmap.
+- Dedup: if the first caller stops reading, joined callers' streams end too; the key ignores `tools` and `maxTokens`.
+- Zod schemas as tool `parameters` are not converted — pass JSON Schema.
+- SSE lines ending in a bare CR (no LF) are not split.
 
----
+## What to work on next
 
-## Development Conventions
+1. Add DOM-based tests for `useChat` re-rendering (jsdom + Testing Library) — blocked on network access when the hook was built; the logic is covered by store tests.
+2. Phase 3 of the roadmap: the backend kit (conformance checker, helpers).
+3. Close known gaps as real use runs into them.
 
-### Module System
+## Conventions
 
-All internal imports use `.js` extensions — this is **required** by
-`moduleResolution: "bundler"` and is the standard pattern for modern
-TypeScript monorepos. TypeScript compiles `.ts` → `.js` without rewriting
-import paths, so imports must reference the output format.
+- **Imports use `.js` extensions** (required by `moduleResolution: "bundler"`): `import { streamChat } from './stream/pipeline.js';`
+- **Named exports only**, re-exported through each package's `index.ts`. Use `export type { … }` for types.
+- `@cognikit/core` has one runtime dependency (`xstate`). Framework packages take `react` as a `peerDependency`; internal deps use `workspace:*`.
+- **Comments say what and why**, briefly. No change history or "previously…" notes — that belongs in commits and changesets.
+- **Commits**: [Conventional Commits](https://www.conventionalcommits.org/), e.g. `fix(core): …`, `feat(react): …`.
+- **Changesets**: every user-visible change to a published package needs one (`pnpm changeset`), with a `### Breaking Changes` section when applicable.
+- **Tests**: Vitest, in `src/__tests__/*.test.ts`. Add a regression test that fails without the fix. Behavior visible over HTTP (streaming, retries, timeouts, stop) also gets a case in `apps/reference-backend/src/__tests__/e2e.test.ts`, with a scenario in `server.ts` if needed.
 
-```ts
-// ✅ Correct
-import { streamChat } from './stream/pipeline.js';
-import type { Message } from './types.js';
-
-// ❌ Wrong — will break at runtime
-import { streamChat } from './stream/pipeline';
-import { Message } from './types.ts';
-```
-
-### Export Convention
-
-- **Named exports only** — no `export default` (enforced by `verbatimModuleSyntax`)
-- **Barrel files** — `index.ts` re-exports public API; internal modules are not exported
-- **Type-only exports** — use `export type { ... }` for type re-exports
-
-### Package Dependencies
-
-- `@cognikit/core` has **one runtime dependency** (`xstate` for state machines)
-- Framework packages (`@cognikit/react`) mark `react` as `peerDependency`
-- Inter-package deps use `"workspace:*"` protocol
-
-### Commit Convention
-
-Follow [Conventional Commits](https://www.conventionalcommits.org/):
-```
-feat(core): add SSE parser with incremental parsing
-fix(react): handle empty messages array in useChat
-docs(repo): update contributing guide
-chore(core): bump TypeScript to 5.8
-test(core): add pipeline integration tests
-```
-
-### Testing
-
-- Framework: Vitest
-- Test files: `src/__tests__/*.test.ts`
-- Test naming: `describe('Module', () => { it('does X', ...) })`
-- Run: `pnpm --filter @cognikit/core test`
-- Run all: `pnpm test`
-
----
-
-## Useful Commands
+## Commands
 
 ```bash
-# Development
-pnpm dev                         # Dev mode across all packages
-
-# Building
-pnpm build                       # Build all packages
-pnpm --filter @cognikit/core build  # Build core only
-
-# Testing
-pnpm test                        # Run all tests
-pnpm --filter @cognikit/core test   # Run core tests
-pnpm --filter @cognikit/core test:watch  # Watch mode
-
-# Type checking
-pnpm typecheck                   # Check all packages
-pnpm --filter @cognikit/core typecheck  # Check core only
-
-# Linting & Formatting
-pnpm lint                        # Lint all
-pnpm format                      # Format all
-pnpm check                       # Lint + format check
-
-# Docs & Playground
-pnpm docs:dev                    # Start docs site
-pnpm playground:dev              # Start playground
-
-# Versioning
-pnpm changeset                   # Create a changeset
-pnpm version                     # Consume changesets + bump versions
-
-# Clean
-pnpm clean                       # Remove dist + node_modules
+pnpm install
+pnpm build                               # all packages
+pnpm test                                # all tests
+pnpm typecheck
+pnpm check                               # Biome lint + format check
+pnpm --filter @cognikit/core test        # one package
+pnpm --filter @cognikit/core test:watch
+pnpm playground:dev                      # playground + reference backend (http://localhost:3002)
+pnpm --filter reference-backend test     # end-to-end tests over real HTTP
+pnpm changeset                           # record a change for release
 ```
 
----
-
-## Architecture Principles
-
-1. **Framework-agnostic core** — `@cognikit/core` has zero UI framework deps
-2. **Headless components** — logic separated from presentation; BYO styling
-3. **Type safety first** — discriminated unions, exhaustive switch, generics
-4. **Error resilience** — malformed data becomes `ErrorChunk`, never crashes
-5. **Tree-shakeable** — fine-grained exports; no barrel re-exports that defeat tree shaking
-6. **Provider-agnostic** — no vendor-specific code; your backend routes to any model
-
-### State Management
-
-`@cognikit/core` ships two ways to consume a stream, for two different audiences —
-don't try to unify them:
-
-- `runChat()` — Promise-based, non-framework convenience API. Accumulates text
-  internally purely to build its own `ChatResponse` return value.
-- `chatMachine` / `streamMachine` (`packages/core/src/state/*.ts`) — XState v5
-  machines exposing full lifecycle state (loading/error/retry). **This is the
-  intended state store for `@cognikit/react`'s future `useChat` hook** — build
-  it by dispatching `SEND`/`CHUNK`/`DONE`/`ERROR`/`ABORT` events while iterating
-  `streamChat()`, not by wrapping `runChat()`.
-
-For more detail, see:
-- [DESIGN_PRINCIPLES.md](./DESIGN_PRINCIPLES.md)
-- [API_GUIDELINES.md](./API_GUIDELINES.md)
-- [docs/architecture/overview.md](./docs/architecture/overview.md)
-
----
-
-## What To Work On Next
-
-1. **Push core test coverage to 90%+** — Phase 1, item 10
-2. **Start Phase 2** — `useChat` hook in `@cognikit/react`
-
----
-
-**Last Updated**: 2026-07-24
-**Current Phase**: 1 (Core Runtime) — 12/13 items complete
+**Last updated**: 2026-12-01

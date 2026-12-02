@@ -1,52 +1,61 @@
 # @cognikit/core
 
-**Framework-agnostic runtime for AI streaming.** Types, streaming pipeline, state machines, and utilities - everything you need to talk to LLM APIs from any JavaScript environment.
+**The frontend half of an AI chat, for apps that bring their own backend.** Send the conversation to your server, stream the reply back as typed chunks, and get the finished message — text, tool calls, reasoning, usage. Your backend can be written in anything; it only has to speak the small [CogniKit protocol](../../docs/protocol.md).
 
 ```bash
 npm install @cognikit/core
-# or
-pnpm add @cognikit/core
+```
+
+React apps get the `useChat` hook from the same package — see [React](#react):
+
+```ts
+import { useChat } from '@cognikit/core/react';
 ```
 
 ---
 
 ## Features
 
-- **Typed streaming protocol** - discriminated union (`StreamChunk`) for text, reasoning, tool calls, results, errors, and metadata
-- **Multi-provider auto-detection** - OpenAI, Anthropic (including extended thinking), and Gemini wire formats decoded automatically, including parallel tool calls and multiple completion choices/candidates, plus a simpler CogniKit-native format for custom backends (see [Connecting Your Own Backend](#connecting-your-own-backend))
-- **Multi-modal content** - `Message.content` accepts plain text or an array of text/image/file parts
-- **Non-streaming mode** - set `stream: false` for a plain JSON response, decoded into the same `StreamChunk` shapes as a streaming one
-- **SSE parser** - Incremental, handles partial chunks (including split multi-byte UTF-8 characters), CR/LF/CRLF, comments, and missing terminators
-- **Streaming pipeline** - Full request lifecycle: fetch → parse → retry → middleware → dedup
-- **Automatic retry** - Exponential backoff with full jitter, `Retry-After` header support, configurable predicates
-- **Middleware system** - Intercept and transform requests, chunks, and errors
-- **Request deduplication** - In-flight caching prevents duplicate API calls
-- **State machines** - XState v5 machines for chat and stream lifecycles
-- **Zero UI dependencies** - Runs in Node.js, Deno, Cloudflare Workers, browsers, anywhere
+- **One small protocol** - your backend sends `data: {JSON chunk}` lines; see the [protocol spec](../../docs/protocol.md) with Node and Python examples
+- **Typed chunks** - a `StreamChunk` union for text, reasoning, tool calls, tool results, errors, usage and metadata
+- **Assembled replies** - `runChat()` returns the complete message, with tool-call arguments joined from deltas
+- **Validated input** - off-spec chunks from a backend become clear `error` chunks (naming the missing field), never crashes
+- **Robust streaming** - handles packets split anywhere (including inside UTF-8 characters), CRLF, comments, keep-alives; stop closes the connection
+- **Retry** - exponential backoff with jitter and `Retry-After`; never retries once output has arrived, so text is never duplicated
+- **Multi-turn state** - XState `chatMachine` keeps the conversation for UI bindings
+- **Non-streaming mode** - `stream: false` for a plain JSON reply, decoded into the same chunks
+- **Middleware and dedup** - hook into requests, chunks and errors; share identical in-flight requests
+- **React hook** - `useChat` from `@cognikit/core/react`: messages, status, stop, retry, tool calls (React 18 and 19)
+- **No UI dependencies in the main entry** - browsers, Node.js, Deno, Cloudflare Workers; React is only loaded by `@cognikit/core/react`
 
 ---
 
 ## Quick Start
 
 ```ts
-import { runChat, authMiddleware } from '@cognikit/core';
+import { runChat } from '@cognikit/core';
 
-runChat({
-  api: 'https://api.openai.com/v1/chat/completions',
-  model: 'gpt-4o',
+const { done, abort } = runChat({
+  api: '/api/chat', // your backend
   messages: [{ id: '1', role: 'user', content: 'Tell me a joke' }],
-  middleware: [authMiddleware(`Bearer ${process.env.OPENAI_API_KEY}`)],
   onChunk(chunk) {
-    if (chunk.type === 'text-delta') process.stdout.write(chunk.textDelta);
-    if (chunk.type === 'error') console.error(chunk.error);
-  },
-  onFinish(response) {
-    console.log(`\nDone. Tokens: ${response.usage?.totalTokens}`);
-  },
-  onError(error) {
-    console.error('Request failed:', error.message);
+    if (chunk.type === 'text-delta') appendToUI(chunk.textDelta);
   },
 });
+
+const reply = await done; // rejects on error
+console.log(reply.message.content, reply.usage?.totalTokens);
+```
+
+Your backend at `/api/chat` streams back:
+
+```
+data: {"type":"text-delta","textDelta":"Why did the"}
+
+data: {"type":"text-delta","textDelta":" scarecrow win an award?"}
+
+data: {"type":"finish","finishReason":"stop"}
+
 ```
 
 ---
@@ -97,6 +106,7 @@ function handleChunk(chunk: StreamChunk) {
     case 'error':             return chunk.error;
     case 'finish':            return chunk.finishReason;
     case 'metadata':          return chunk.metadata;
+    case 'reasoning-delta':   return chunk.textDelta;
   }
 }
 ```
@@ -110,7 +120,7 @@ import { runChat, authMiddleware, debugMiddleware, createDedupCache } from '@cog
 
 const { abort, done } = runChat({
   api: '/api/chat',
-  model: 'gpt-4o',
+  model: 'fast', // passed to your backend as-is
   messages,
   temperature: 0.7,
   maxTokens: 1000,
@@ -173,7 +183,7 @@ Built-in middleware: `authMiddleware(token)` and `debugMiddleware(prefix)`.
 
 ### Retry
 
-Transient failures are retried automatically with exponential backoff + full jitter:
+Transient failures are retried automatically with exponential backoff + full jitter. Retries only happen before any output has reached you: if the connection drops after text or tool-call chunks were already delivered, the stream ends with an `error` chunk (`code: 'STREAM_INTERRUPTED'`) instead of restarting, so you never receive the same text twice.
 
 ```ts
 import { runChat, isRetryableError } from '@cognikit/core';
@@ -193,6 +203,26 @@ runChat({
   onChunk(chunk) { /* ... */ },
 });
 ```
+
+### Timeouts, Cancelling and Connection Options
+
+```ts
+const controller = new AbortController();
+
+runChat({
+  api: 'https://api.example.com/chat',
+  messages,
+  abortSignal: controller.signal, // or use the returned abort()
+  timeout: 30_000,                // longest silence from the backend; default 60_000, 0 = none
+  credentials: 'include',         // send cookies to a backend on another origin
+  fetch: myFetch,                 // custom fetch (SSR, auth wrappers, tests)
+});
+```
+
+- **Timeout** counts silence, not total time: waiting for the response and every gap between bytes. A backend can send `: keep-alive` comments during long pauses (e.g. a slow tool). If it fires before any output, the request is retried; after output, the stream ends with `STREAM_INTERRUPTED`.
+- **Cancelling** — `abort()` or the signal — closes the connection immediately, including during a retry wait, and ends the stream with an `error` chunk, `code: 'ABORTED'`.
+
+Error codes you'll see in `error` chunks: `STREAM_ERROR` (request failed after retries), `TIMEOUT` (backend silent, retries exhausted), `STREAM_INTERRUPTED` (failed after output), `ABORTED`, `PARSE_ERROR` / `INVALID_CHUNK` (backend broke the protocol), plus any code your backend sends.
 
 ### Generation Parameters
 
@@ -238,10 +268,10 @@ await Promise.all([
 
 ### State Machines
 
-XState v5 machines for predictable state management:
+An XState v5 machine that holds chat state across turns:
 
 ```ts
-import { chatMachine, streamMachine } from '@cognikit/core';
+import { chatMachine } from '@cognikit/core';
 import { createActor } from 'xstate';
 
 const actor = createActor(chatMachine);
@@ -254,117 +284,130 @@ actor.send({ type: 'CHUNK', chunk: { type: 'text-delta', textDelta: 'Hello' } })
 // state: 'streaming', context.streamBuffer = 'Hello'
 
 actor.send({ type: 'DONE' });
-// state: 'done'
+// state: 'done', context.messages = [user message, assistant reply]
+
+// The actor stays usable for the next turn — pass the full history:
+actor.send({
+  type: 'SEND',
+  messages: [...actor.getSnapshot().context.messages, { id: '2', role: 'user', content: 'More' }],
+});
 ```
+
+While streaming, `context.toolCalls` holds tool calls with their arguments assembled from deltas, and `context.reasoning` holds reasoning blocks with their signatures. On `DONE`, the reply (text, tool calls, reasoning) is appended to `context.messages`.
+
+---
+
+## React
+
+`useChat` lives at `@cognikit/core/react` — same package, no second install. React (18 or 19) is an optional peer dependency: only this subpath imports it, so non-React users of `@cognikit/core` never load it.
+
+```tsx
+import { useChat } from '@cognikit/core/react';
+
+function Chat() {
+  const { messages, status, error, send, stop, retry } = useChat({ api: '/api/chat' });
+  const busy = status === 'connecting' || status === 'streaming';
+
+  return (
+    <>
+      {messages.map((m) => (
+        <p key={m.id}>
+          <b>{m.role}:</b> {typeof m.content === 'string' ? m.content : ''}
+        </p>
+      ))}
+      {error && <p>Error: {error} <button onClick={retry}>Retry</button></p>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const input = e.currentTarget.elements.namedItem('text') as HTMLInputElement;
+          send(input.value);
+          input.value = '';
+        }}
+      >
+        <input name="text" />
+        {busy ? <button type="button" onClick={stop}>Stop</button> : <button>Send</button>}
+      </form>
+    </>
+  );
+}
+```
+
+### What `useChat` returns
+
+| Field | Description |
+|---|---|
+| `messages` | The conversation. While a reply streams (and after it fails or is stopped) it includes that reply, with a stable `id`. |
+| `status` | `'idle'`, `'connecting'`, `'streaming'`, `'done'`, `'error'` or `'aborted'` |
+| `error` | The error message when `status` is `'error'`, else `null` |
+| `usage` | Token usage of the last reply, if the backend sent it |
+| `pendingToolCalls` | Tool calls of the last reply still waiting for `addToolResult` |
+| `send(content)` | Add a user message (text or `ContentPart[]`) and stream the reply. Ignored while busy. |
+| `stop()` | Abort the request; the partial reply stays visible |
+| `retry()` | Re-send the last request — after an error or stop, or to regenerate a finished reply |
+| `addToolResult(toolCallId, result)` | Answer a pending tool call; the chat continues once all calls are answered |
+| `setMessages(messages)` | Replace the conversation (load saved history, edit) |
+| `reset()` | Clear the conversation |
+
+### Options
+
+All `streamChat()` options work (`api`, `headers`, `credentials`, `timeout`, `retry`, `middleware`, `fetch`, `model`, `tools`, …), plus:
+
+| Option | Description |
+|---|---|
+| `initialMessages` | Conversation to start with |
+| `onToolCall({ toolCall })` | Run a tool in the browser. Return the result to answer automatically, or `undefined` to leave it for `addToolResult` (e.g. to ask the user first). A thrown error is sent back as the tool's error. |
+| `maxSteps` | How many times one `send` may continue automatically after tool calls (default 5) |
+| `onFinish(message)` | Each completed assistant reply |
+| `onError(error)` | A failed request (not a stop); `error.code` holds the chunk's error code |
+
+Options may change between renders — each request uses the latest. A request still running when the component unmounts is aborted. The hook works with server-side rendering (it renders its initial state).
+
+### Tool calls
+
+```tsx
+const chat = useChat({
+  api: '/api/chat',
+  onToolCall: async ({ toolCall }) => {
+    if (toolCall.function.name === 'get_location') return await getBrowserLocation();
+    return undefined; // other tools wait for the user
+  },
+});
+
+// Ask the user before running the rest:
+chat.pendingToolCalls.map((call) => (
+  <button key={call.id} onClick={() => chat.addToolResult(call.id, runTool(call))}>
+    Allow {call.function.name}
+  </button>
+));
+```
+
+When the backend finishes a reply with tool calls, `useChat` sends their results back as one `tool` message and streams the next reply.
 
 ---
 
 ## Connecting Your Own Backend
 
-`@cognikit/core` never calls a provider directly - `runChat`/`streamChat` always send one fixed request shape to whatever `api` URL you configure, and your backend decides what to do with it. This section documents that contract for anyone building a custom or proxy backend rather than pointing straight at a named provider.
+The full contract is in the [protocol spec](../../docs/protocol.md), with copy-paste backends for Web-standard JS (Next.js, Hono, Bun, Workers), Express and FastAPI. In short:
 
-### The outgoing request
+- **Request:** `POST` JSON with `messages` (the whole conversation) and `stream`, plus any options you set (`model`, `system`, `tools`, `temperature`, …). All keys are camelCase.
+- **Streaming response:** `Content-Type: text/event-stream`; each event is `data: <StreamChunk as JSON>`. End with a `finish` chunk.
+- **Non-streaming response:** `{ "message": { "content", "toolCalls?", "reasoning?" }, "finishReason?", "usage?" }`.
+- **Errors:** an HTTP status before streaming (4xx is not retried; 429/5xx are), or an `error` chunk mid-stream.
 
-Every request is a `POST` with this JSON body (fields are only present when set):
-
-```json
-{
-  "messages": [
-    { "role": "user", "content": "Hello" },
-    { "role": "assistant", "content": "", "tool_calls": [ /* ToolCall[] */ ] },
-    {
-      "role": "tool",
-      "content": "",
-      "tool_results": [
-        { "tool_call_id": "call_1", "tool_name": "get_weather", "result": "72°F", "is_error": false }
-      ]
-    }
-  ],
-  "stream": true,
-  "model": "gpt-4o",
-  "system": "You are a helpful assistant.",
-  "max_tokens": 1000,
-  "temperature": 0.7,
-  "top_p": 0.9,
-  "stop": ["\n\n"],
-  "presence_penalty": 0.5,
-  "frequency_penalty": 0.2,
-  "seed": 42,
-  "response_format": { "type": "json_object" },
-  "tool_choice": "auto",
-  "tools": [{ "name": "get_weather", "description": "...", "parameters": { "type": "object" } }]
-}
-```
-
-This already matches OpenAI's Chat Completions request shape (that's why the Quick Start example above can point straight at `api.openai.com`) - but your backend is free to translate this body into any upstream API's shape, or none at all. `@cognikit/core` doesn't know or care what's behind `api`.
-
-Each message can also carry `metadata` (forwarded verbatim) and `reasoning` (an assistant message's prior `[{text, signature?}]` extended-thinking blocks, forwarded verbatim so your backend can replay them to Anthropic exactly as required for multi-turn tool use with extended thinking).
-
-### The response: auto-detected, 4 formats
-
-`readStreamChunks()` (streaming) and the internal non-streaming decoder try each registered adapter in order and use the first one that recognizes the payload: **OpenAI → Anthropic → Gemini → CogniKit-native**. Your backend has two options:
-
-- **Relay a real provider's response untouched** (proxy pattern) - stream back exactly what OpenAI/Anthropic/Gemini sent, byte for byte; it's auto-detected with zero client-side configuration.
-- **Emit CogniKit's own native format** - simpler than any provider's actual wire format, since it's just `StreamChunk` serialized directly, with no translation layer to write or maintain server-side.
-
-#### Native streaming format
-
-Each SSE event's `data:` is one JSON-encoded `StreamChunk` - literally `data: ${JSON.stringify(chunk)}\n\n`:
-
-```
-data: {"type":"text-delta","textDelta":"Hel"}
-
-data: {"type":"text-delta","textDelta":"lo!"}
-
-data: {"type":"finish","finishReason":"stop","usage":{"totalTokens":12}}
-
-```
-
-Recognized `type` values are `StreamChunk`'s own discriminants: `text-delta`, `tool-call-delta`, `tool-call`, `tool-result`, `error`, `finish`, `metadata`, `reasoning-delta`. An unrecognized `type` is silently ignored rather than treated as an error, so older client versions stay forward-compatible if your backend starts sending new chunk types. You can decode this format directly with the exported `decodeCogniKitChunk(event)` (alongside `decodeOpenAIChunk`, `decodeAnthropicChunk`, `decodeGeminiChunk` - see [Chunk Decoder](#chunk-decoder)).
-
-#### Native non-streaming format (`stream: false`)
-
-A single JSON body:
-
-```json
-{
-  "message": { "content": "Hello!", "toolCalls": [] },
-  "finishReason": "stop",
-  "usage": { "totalTokens": 12 }
-}
-```
-
-This response-side shape isn't exposed as a standalone exported function today - it's decoded internally by `runChat`/`streamChat` when `stream: false` (see [Non-Streaming Mode](#non-streaming-mode)).
-
----
-
-## Low-Level APIs
-
-### SSE Parser
-
-Parse raw `ReadableStream` bytes into SSE events:
+### Lower-level APIs
 
 ```ts
-import { parseSSEStream } from '@cognikit/core';
+import { parseSSEStream, readStreamChunks, decodeChunk, decodeResponse } from '@cognikit/core';
 
-const response = await fetch('https://api.example.com/stream');
-for await (const event of parseSSEStream(response.body!)) {
-  console.log(event.event, event.data);
-}
-```
+// bytes → SSE events
+for await (const event of parseSSEStream(response.body!)) console.log(event.data);
 
-### Chunk Decoder
+// bytes → typed chunks
+for await (const chunk of readStreamChunks(response.body!)) handle(chunk);
 
-Map SSE events to typed `StreamChunk` objects:
-
-```ts
-import { readStreamChunks, collectStreamChunks } from '@cognikit/core';
-
-for await (const chunk of readStreamChunks(response.body!)) {
-  // typed StreamChunk - switch on chunk.type
-}
-
-const allChunks = await collectStreamChunks(response.body!);
+// one SSE event, or one non-streaming body → chunks
+decodeChunk({ event: '', data: '{"type":"text-delta","textDelta":"Hi"}' });
+decodeResponse({ message: { content: 'Hi' } });
 ```
 
 ---
@@ -382,7 +425,6 @@ const allChunks = await collectStreamChunks(response.body!);
 | `ToolResult` | Result of a tool execution (including `error`, forwarded to the model on failure) |
 | `StreamChunk` | Discriminated union of all stream event types, including `reasoning-delta` |
 | `ChatOptions` | Configuration for chat requests (generation params, `stream`, etc.) |
-| `Provider` | Protocol-agnostic API endpoint config |
 | `ChatResponse` | Final result of a completed chat request |
 
 ### Streaming
@@ -391,9 +433,12 @@ const allChunks = await collectStreamChunks(response.body!);
 |--------|-------------|
 | `runChat(options)` | Push-based streaming: onChunk/onFinish/onError callbacks, returns `{ abort, done }` |
 | `streamChat(options)` | Pull-based streaming: `for await...of` async iterable, no callbacks |
+| `DEFAULT_TIMEOUT` | Default `timeout` (60000 ms of backend silence) |
 | `parseSSEStream(stream)` | Parse `ReadableStream<Uint8Array>` into `SSEEvent` objects |
 | `readStreamChunks(stream)` | Parse + decode a stream into typed `StreamChunk` objects |
 | `collectStreamChunks(stream)` | Collect entire stream into `StreamChunk[]` |
+| `decodeChunk(event)` | Decode one SSE event into chunks (validates the protocol) |
+| `decodeResponse(body)` | Decode a non-streaming JSON body into chunks |
 
 ### Middleware
 
@@ -401,7 +446,7 @@ const allChunks = await collectStreamChunks(response.body!);
 |--------|-------------|
 | `StreamMiddleware` | Interface for request/chunk/error interception |
 | `authMiddleware(token)` | Adds Bearer authorization header |
-| `debugMiddleware(prefix?)` | Logs every chunk to console |
+| `debugMiddleware(prefix?)` | Logs errors and finishes to the console |
 
 ### Retry
 
@@ -424,21 +469,28 @@ const allChunks = await collectStreamChunks(response.body!);
 | Export | Description |
 |--------|-------------|
 | `chatMachine` | XState v5 machine: idle → connecting → streaming → done/error/aborted |
-| `streamMachine` | XState v5 machine for raw streaming lifecycle |
+
+### React (`@cognikit/core/react`)
+
+| Export | Description |
+|--------|-------------|
+| `useChat(options)` | Chat state and actions for a React component (see [React](#react)) |
+| `UseChatOptions`, `UseChatHelpers`, `ChatSnapshot`, `ChatStatus` | Its types |
 
 ---
 
 ## Known Limitations
 
-- **Retries restart the whole request, not just the missing tail.** If a connection drops mid-stream, the retry loop re-runs `fetch` from scratch rather than resuming from where the previous attempt left off - there's no standardized resume-cursor/replay contract across OpenAI/Anthropic/Gemini today, and none of them honor SSE's own `Last-Event-Id` reconnection mechanism. If your use case needs this, de-duplicate already-received text on your end (e.g. by tracking `chunk.index` and appended length) before appending further deltas from a retried attempt.
-- **`runChat()` and `chatMachine` aren't safe for multiple completion choices (`n > 1`).** Both accumulate `text-delta` chunks into one buffer regardless of `chunk.index`, so text from different candidates will interleave. Use `streamChat()` directly and group its `index`-tagged chunks yourself if you need multiple candidates.
-- **`defaultDedupKey` doesn't account for `tools` or `maxTokens`.** Two concurrent requests differing only in those fields will incorrectly dedupe to the same in-flight stream.
+- **A stream that drops after output has arrived is not resumed.** Retries only cover failures before any text or tool-call chunk was delivered; afterwards the stream ends with an `error` chunk, `code: 'STREAM_INTERRUPTED'`. Show the partial reply and let the user retry.
+- **`runChat()` and `chatMachine` build a single reply.** If a backend streams several alternatives (chunks with different `index`), their text interleaves. Use `streamChat()` and group by `index` for that.
+- **`defaultDedupKey` doesn't account for `tools` or `maxTokens`.** Two concurrent requests differing only in those fields share one in-flight stream.
 
 ## Requirements
 
 - **Runtime**: ES2022+ (Node.js >= 18, modern browsers, Deno, Cloudflare Workers)
 - **TypeScript**: 5.0+
 - **Dependencies**: `xstate` (^5.19.0)
+- **React** (only for `@cognikit/core/react`): 18 or 19, optional peer dependency
 
 ---
 

@@ -1,24 +1,15 @@
 /**
- * Request deduplication for concurrent identical calls.
- *
- * When two requests with the same "dedup key" are in-flight simultaneously,
- * the second caller receives the same stream as the first — no duplicate
- * network request is made. This saves API costs and prevents race conditions.
- *
- * Chunks from the first request are buffered so all consumers receive
- * the complete stream. The cache is cleaned up after all consumers finish.
+ * Request dedup: while a request is in flight, an identical one (same
+ * `defaultDedupKey`) joins it instead of making another network call. The
+ * first caller drives the stream; joiners replay its buffered chunks and
+ * then follow it live. If the first caller stops reading, joiners' streams
+ * end there too.
  */
 
 import type { ChatOptions, StreamChunk } from './types.js';
 
-// ---------------------------------------------------------------------------
-// Dedup key generation
-// ---------------------------------------------------------------------------
-
 export function defaultDedupKey(options: ChatOptions): string {
-  // Known limitation: `tools` and `maxTokens` are still not included below —
-  // two concurrent requests differing only in those would incorrectly
-  // dedupe. Not fixed here; flagging so it isn't forgotten.
+  // Known gap: `tools` and `maxTokens` are not part of the key.
   const parts: string[] = [
     options.api,
     options.model ?? '',
@@ -36,10 +27,6 @@ export function defaultDedupKey(options: ChatOptions): string {
   return parts.join('::');
 }
 
-// ---------------------------------------------------------------------------
-// Dedup cache
-// ---------------------------------------------------------------------------
-
 interface Signal {
   promise: Promise<void>;
   resolve: () => void;
@@ -54,19 +41,15 @@ function createSignal(): Signal {
 }
 
 interface CacheEntry {
-  /** Buffered chunks from the first consumer (populated as they arrive). */
+  /** Chunks received so far. */
   chunks: StreamChunk[];
-  /** Resolved when the stream ends (success or error). */
   done: Promise<void>;
-  /** Number of active consumers. */
   refs: number;
-  /** Resolve function for the `done` promise. */
   resolveDone: () => void;
-  /** True once the producer has finished (no more chunks will arrive). */
+  /** No more chunks will arrive. */
   finished: boolean;
-  /** Resolves as soon as a new chunk is buffered — lets joiners wake up incrementally. */
+  /** Resolves when the next chunk is buffered. */
   waitForMore: Promise<void>;
-  /** Resolve function for `waitForMore`, swapped out for a fresh pending signal on every push. */
   notifyMore: () => void;
 }
 
@@ -89,7 +72,7 @@ export function createDedupCache() {
     const existing = cache.get(key);
 
     if (existing) {
-      // Reuse in-flight stream — read from buffered chunks as they arrive
+      // Join the in-flight request.
       existing.refs++;
       let idx = 0;
       try {
@@ -98,12 +81,9 @@ export function createDedupCache() {
             yield existing.chunks[idx++];
             continue;
           }
-          // Caught up to the live edge — if the producer is done, so are we.
           if (existing.finished) {
             return;
           }
-          // Otherwise wait for the next chunk to be buffered (real-time delivery,
-          // not a batch dump once the whole stream finishes).
           await existing.waitForMore;
         }
       } finally {
@@ -114,7 +94,7 @@ export function createDedupCache() {
       }
     }
 
-    // First consumer — create the stream and buffer chunks
+    // First caller: make the request and buffer what it yields.
     const doneSignal = createSignal();
     const moreSignal = createSignal();
     const entry: CacheEntry = {

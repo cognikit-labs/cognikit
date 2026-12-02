@@ -1,5 +1,3 @@
-// Stream module — SSE parsing, chunk decoding, retry, pipeline, and adapters
-
 export type { SSEEvent } from './sse-parser.js';
 export { parseSSEStream } from './sse-parser.js';
 
@@ -9,12 +7,7 @@ export {
   collectStreamChunks,
 } from './chunk-decoder.js';
 
-export type { StreamDecoder } from './adapters/index.js';
-export { decodeChunk } from './adapters/index.js';
-export { decodeOpenAIChunk } from './adapters/openai.js';
-export { decodeAnthropicChunk } from './adapters/anthropic.js';
-export { decodeGeminiChunk } from './adapters/gemini.js';
-export { decodeCogniKitChunk } from './adapters/cognikit.js';
+export { decodeChunk, decodeResponse } from './protocol.js';
 
 export type { RetryConfig, RetryableError } from './retry.js';
 export {
@@ -24,7 +17,7 @@ export {
 } from './retry.js';
 
 export type { StreamPipelineOptions, RunChatOptions } from './pipeline.js';
-export { streamChat, runChat } from './pipeline.js';
+export { streamChat, runChat, DEFAULT_TIMEOUT } from './pipeline.js';
 
 export type { StreamMiddleware, RequestContext, RequestTransform } from '../middleware.js';
 export {

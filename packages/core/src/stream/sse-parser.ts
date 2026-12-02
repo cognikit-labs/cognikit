@@ -1,65 +1,31 @@
 /**
- * Low-level Server-Sent Events (SSE) parser.
- *
- * Consumes a ReadableStream of bytes (from `fetch().body`) and yields
- * parsed SSE events. Handles partial lines across chunk boundaries,
- * multi-line data fields, comments, and stream termination.
- *
- * Supports optional AbortSignal for cancelling mid-stream.
- *
- * This parser is protocol-level — it knows nothing about CogniKit's
- * StreamChunk types. That mapping is done by the chunk decoder layer.
+ * Server-Sent Events parser: bytes from `fetch().body` in, SSE events out.
+ * It knows nothing about CogniKit chunks — the chunk decoder maps events to those.
  */
 
-/**
- * A single parsed SSE event.
- *
- * SSE events can have up to three fields:
- * - `event`: the event type (e.g., "message", "error", "done")
- * - `data`: the event payload (JSON string or plain text)
- * - `id`: optional event ID for reconnection
- */
+/** One parsed SSE event. */
 export interface SSEEvent {
-  /** The event type field (empty string = default "message" type). */
+  /** The `event:` field; empty string for the default "message" type. */
   event: string;
-  /** The accumulated data field(s), joined with newlines. */
+  /** All `data:` lines of the event, joined with `\n`. */
   data: string;
-  /** Optional event ID (used for `Last-Event-Id` reconnection). */
   id?: string;
 }
 
-/**
- * Internal state for the line-by-line SSE parser.
- *
- * SSE is a line-based protocol:
- * - Lines starting with ":" are comments (ignored).
- * - Lines formatted as `field: value` set event fields.
- * - An empty line (just `\n`) dispatches the accumulated event.
- * - A field name followed by ": " or ":" sets that field's value.
- */
 interface ParserState {
-  /** Accumulated data lines (joined with \n when dispatched). */
+  /** `data:` lines of the event being built. */
   dataBuffer: string[];
-  /** Current event type. */
   eventType: string;
-  /** Current event ID. */
   lastEventId?: string;
-  /** Remaining partial line from the previous chunk. */
+  /** The unfinished last line of the previous chunk. */
   partialLine: string;
   /**
-   * A single decoder reused across every chunk in this stream, run in
-   * streaming mode. A multi-byte UTF-8 character (e.g. an accented letter,
-   * emoji, or CJK character) can be split across a network read boundary —
-   * decoding each chunk with a fresh `TextDecoder` would corrupt that
-   * character into replacement bytes instead of buffering the incomplete
-   * sequence until the rest arrives.
+   * One streaming decoder for the whole stream, so a multi-byte UTF-8
+   * character split across two network reads decodes correctly.
    */
   decoder: TextDecoder;
 }
 
-/**
- * Creates the initial parser state.
- */
 function createParserState(): ParserState {
   return {
     dataBuffer: [],
@@ -69,19 +35,13 @@ function createParserState(): ParserState {
   };
 }
 
-/**
- * Dispatch an accumulated event, resetting internal buffers.
- *
- * Returns `null` if no event data has been accumulated (e.g., comment-only).
- */
+/** Emit the event built so far and reset; `null` if there is nothing to emit. */
 function dispatchEvent(state: ParserState): SSEEvent | null {
   const data = state.dataBuffer.join('\n');
+  // Check line count, not `data`: an event with a single empty `data:` line is valid.
   const hadData = state.dataBuffer.length > 0;
   state.dataBuffer = [];
 
-  // Skip empty events (comment-only or keepalive)
-  // Note: we check `hadData` (not `!data`) because `data` can be an
-  // empty string (valid per SSE spec for "data\n\n").
   if (!hadData && !state.eventType) {
     return null;
   }
@@ -92,20 +52,16 @@ function dispatchEvent(state: ParserState): SSEEvent | null {
     id: state.lastEventId,
   };
 
-  // Reset mutable fields for the next event
   state.eventType = '';
 
   return event;
 }
 
-/**
- * Parse a single SSE field line (`field: value` or `field:value`).
- */
+/** Apply one `field: value` line to the event being built. */
 function parseFieldLine(line: string, state: ParserState): void {
   const colonIndex = line.indexOf(':');
 
-  // No colon in line — per SSE spec, the entire line is the field name
-  // and the value is the empty string (e.g., "data\n\n" dispatches with data="")
+  // No colon: the whole line is the field name, with an empty value.
   if (colonIndex === -1) {
     if (line === 'data') {
       state.dataBuffer.push('');
@@ -116,7 +72,6 @@ function parseFieldLine(line: string, state: ParserState): void {
   }
 
   const field = line.slice(0, colonIndex);
-  // Value starts after colon; if followed by space, skip it (SSE spec §2)
   let value = line.slice(colonIndex + 1);
   if (value.startsWith(' ')) {
     value = value.slice(1);
@@ -130,73 +85,43 @@ function parseFieldLine(line: string, state: ParserState): void {
       state.dataBuffer.push(value);
       break;
     case 'id':
-      // Only update ID if the value doesn't contain a null byte
       if (!value.includes('\0')) {
         state.lastEventId = value;
       }
       break;
     case 'retry':
-      // Retry is a client concern — we could expose it but it's
-      // not needed for parsing. Intentionally ignored.
       break;
     default:
-      // Unknown fields are ignored per the SSE spec
+      // Unknown fields are ignored, per the spec.
       break;
   }
 }
 
-/**
- * Process a chunk of already-decoded text, yielding any completed SSE events.
- *
- * This function handles the core complexity of SSE parsing:
- * 1. Splitting the text into lines (respecting CR, LF, and CRLF line endings)
- * 2. Reassembling partial lines that span chunk boundaries
- * 3. Dispatching events when an empty line is encountered
- *
- * Shared by `processChunk` (incremental chunks) and the final flush
- * (leftover bytes the decoder was buffering when the stream ended).
- *
- * @param text - Decoded text for this slice of the stream
- * @param state - Mutable parser state (carried across chunks)
- * @yields Completed SSE events
- */
+/** Split decoded text into lines and yield every event a blank line completes. */
 function* processText(text: string, state: ParserState): Generator<SSEEvent> {
   const lines = text.split('\n');
 
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
 
-    // Prepend any partial line from the previous chunk
     if (state.partialLine) {
       line = state.partialLine + line;
       state.partialLine = '';
     }
 
-    // Handle CR (\r) at end of line
     if (line.endsWith('\r')) {
       line = line.slice(0, -1);
     }
 
-    // The last segment produced by `text.split('\n')` is always pending,
-    // whether or not this chunk happened to end with a newline:
-    // - If it doesn't end with '\n', this segment is an obviously partial
-    //   line (more characters for it may arrive in the next chunk).
-    // - If it DOES end with '\n', this segment is always the empty string
-    //   — but we still can't treat that as a genuine blank-line event
-    //   separator yet, because we don't yet know whether the *next* byte
-    //   continues this now-empty line with real content or is itself a
-    //   '\n' (which would make this a true blank line). Dispatching here
-    //   unconditionally previously caused a multi-field event (like
-    //   Anthropic's `event:`+`data:` pair) to be split into two separate,
-    //   wrongly-attributed events whenever a chunk boundary happened to
-    //   land exactly on the newline between two of its fields.
+    // The last segment is always held back, even when empty: only the next
+    // chunk tells us whether it is a real blank line (end of event) or the
+    // start of the event's next field.
     const isLastLine = i === lines.length - 1;
     if (isLastLine) {
       state.partialLine = line;
       continue;
     }
 
-    // Empty line → dispatch event
     if (line === '') {
       const event = dispatchEvent(state);
       if (event) {
@@ -205,39 +130,20 @@ function* processText(text: string, state: ParserState): Generator<SSEEvent> {
       continue;
     }
 
-    // Comment line → ignore
     if (line.startsWith(':')) {
       continue;
     }
 
-    // Parse the field line
     parseFieldLine(line, state);
   }
 }
 
-/**
- * Decode a chunk of raw bytes (in streaming mode, via the persisted
- * per-stream decoder) and process the resulting text.
- *
- * @param chunk - Raw bytes from the stream
- * @param state - Mutable parser state (carried across chunks)
- * @yields Completed SSE events
- */
 function* processChunk(chunk: Uint8Array, state: ParserState): Generator<SSEEvent> {
   const text = state.decoder.decode(chunk, { stream: true });
   yield* processText(text, state);
 }
 
-/**
- * Flush any remaining partial data after the stream ends.
- *
- * This handles two cases:
- * 1. The decoder was buffering an incomplete multi-byte UTF-8 sequence
- *    when the stream ended (a genuine truncation, not a chunk-boundary
- *    artifact) — flushing it now decodes whatever bytes remain.
- * 2. The last event is not terminated by a blank line (some servers omit
- *    the final blank line).
- */
+/** At end of stream: flush the decoder and emit a last event that has no trailing blank line. */
 function* flushRemaining(state: ParserState): Generator<SSEEvent> {
   const finalText = state.decoder.decode();
   if (finalText) {
@@ -253,58 +159,45 @@ function* flushRemaining(state: ParserState): Generator<SSEEvent> {
   }
 }
 
-/**
- * Race a read promise against an AbortSignal.
- * When the signal fires first, the reader is cancelled and an error is thrown.
- */
-async function raceReadResult(
-  readPromise: Promise<ReadableStreamReadResult<Uint8Array>>,
-  signal: AbortSignal,
-): Promise<ReadableStreamReadResult<Uint8Array>> {
-  const abortPromise = new Promise<never>((_, reject) => {
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException('The operation was aborted', 'AbortError');
+}
+
+/** A promise that rejects on abort. One listener per stream; `dispose()` removes it. */
+function createAbortWatcher(signal: AbortSignal): {
+  promise: Promise<never>;
+  dispose: () => void;
+} {
+  let onAbort: (() => void) | undefined;
+  const promise = new Promise<never>((_, reject) => {
     if (signal.aborted) {
-      reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException('The operation was aborted', 'AbortError'),
-      );
+      reject(abortReason(signal));
       return;
     }
-    const onAbort = () => {
-      reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException('The operation was aborted', 'AbortError'),
-      );
-    };
+    onAbort = () => reject(abortReason(signal));
     signal.addEventListener('abort', onAbort, { once: true });
   });
-
-  const result = await Promise.race([readPromise, abortPromise]);
-  return result as ReadableStreamReadResult<Uint8Array>;
+  // The abort may fire while no read is waiting; don't report that as unhandled.
+  promise.catch(() => {});
+  return {
+    promise,
+    dispose: () => {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    },
+  };
 }
 
 /**
- * Parse a ReadableStream of raw bytes into a sequence of SSE events.
+ * Parse a byte stream into SSE events.
  *
- * This is the primary public API. It creates a `ReadableStream` reader,
- * processes chunks through the line-based parser, and yields completed
- * SSE events. Handles all edge cases:
- * - Partial lines spanning chunk boundaries
- * - CR, LF, and CRLF line endings
- * - Comment lines (keepalive pings)
- * - Multi-line data fields
- * - Events without a trailing blank line
- * - Mid-stream cancellation via AbortSignal
- *
- * @param stream - The body of a fetch Response (ReadableStream<Uint8Array>)
- * @param signal - Optional AbortSignal for cancelling the stream
- * @yields Parsed SSE events in order
+ * Handles lines split across reads, LF and CRLF line endings, comments,
+ * multi-line `data:`, and a final event without a trailing blank line.
+ * Aborting `signal` stops the stream and closes the connection.
  *
  * @example
  * ```ts
- * const controller = new AbortController();
- * const response = await fetch('https://api.example.com/chat', { ... });
  * for await (const event of parseSSEStream(response.body!, controller.signal)) {
  *   console.log(event.event, event.data);
  * }
@@ -316,36 +209,38 @@ export async function* parseSSEStream(
 ): AsyncGenerator<SSEEvent> {
   const reader = stream.getReader();
   const state = createParserState();
+  const abort = signal ? createAbortWatcher(signal) : undefined;
+  let finished = false;
 
   try {
     while (true) {
-      if (signal) {
+      let readResult: ReadableStreamReadResult<Uint8Array>;
+      if (abort) {
         const readPromise = reader.read();
-        const readResult = await raceReadResult(readPromise, signal);
-        // If the race was won by abort, suppress the pending read promise
-        // rejection (which happens when releaseLock is called) to avoid
-        // unhandled promise rejection.
+        // If abort wins, this read rejects when the reader is cancelled below.
         readPromise.catch(() => {});
-        if (readResult.done) {
-          yield* flushRemaining(state);
-          break;
-        }
-        yield* processChunk(readResult.value, state);
+        readResult = await Promise.race([readPromise, abort.promise]);
       } else {
-        const { done, value } = await reader.read();
-        if (done) {
-          yield* flushRemaining(state);
-          break;
-        }
-        yield* processChunk(value, state);
+        readResult = await reader.read();
       }
+      if (readResult.done) {
+        finished = true;
+        yield* flushRemaining(state);
+        break;
+      }
+      yield* processChunk(readResult.value, state);
     }
   } finally {
-    // Ensure the reader is released even on early termination
+    abort?.dispose();
+    // Stopped early (abort, error, or the consumer stopped reading): cancel
+    // the body so the connection closes and the server stops generating.
+    if (!finished) {
+      await reader.cancel().catch(() => {});
+    }
     try {
       reader.releaseLock();
     } catch {
-      // Reader may be in an invalid state during abort
+      // The reader may already be invalid after an abort.
     }
   }
 }

@@ -1,35 +1,40 @@
 /**
- * Property-based fuzzing of SSE chunk-boundary handling.
- *
- * The network can split a response into TCP/HTTP chunks at any byte
- * offset — including mid-line, mid-field, or mid-UTF-8-multibyte-sequence.
- * `sse-parser.ts` has hand-written tests for this using synthetic strings,
- * but real wire-format bugs are easiest to miss when you only fuzz text
- * you made up yourself. This suite fuzzes REAL recorded (or hand-crafted,
- * pending-live-verification) fixture bytes instead: for each fixture, it
- * establishes ground truth by decoding the bytes as one single `enqueue()`,
- * then re-fragments the same bytes at randomized offsets and asserts the
- * decoded output is byte-for-byte identical regardless of how the network
- * happened to fragment it.
- *
- * This runs entirely on local CPU against committed fixture files — no
- * network access, unlike `scripts/record-fixtures.ts`.
+ * Property-based fuzzing of chunk-boundary handling. The network can split a
+ * response at any byte — mid-line, mid-field, or inside a multi-byte UTF-8
+ * character. For each sample stream, decode it in one piece for ground
+ * truth, then re-split the same bytes at random offsets and check the
+ * decoded chunks are identical.
  */
 
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { collectStreamChunks } from '../../stream/chunk-decoder.js';
-import { loadFixture } from '../contract/helpers.js';
 
-const FIXTURES: Array<[provider: string, scenario: string]> = [
-  ['openai', 'text-only'],
-  ['openai', 'parallel-tool-calls'],
-  ['openai', 'multi-choice-n2'],
-  ['anthropic', 'parallel-tool-use'],
-  ['anthropic', 'extended-thinking'],
-  ['gemini', 'parallel-function-calls'],
-  ['gemini', 'multi-candidate'],
-];
+const sse = (...lines: string[]) => lines.map((l) => `data: ${l}\n\n`).join('');
+
+/** Realistic CogniKit-protocol streams a backend might send. */
+const SAMPLES: Record<string, string> = {
+  'text with unicode': sse(
+    '{"type":"metadata","metadata":{"model":"m1"}}',
+    '{"type":"text-delta","textDelta":"Héllo, "}',
+    '{"type":"text-delta","textDelta":"wörld — 你好 👋"}',
+    '{"type":"finish","finishReason":"stop","usage":{"promptTokens":5,"completionTokens":7,"totalTokens":12}}',
+  ),
+  'parallel tool calls': sse(
+    '{"type":"tool-call","toolCall":{"id":"a","type":"function","function":{"name":"weather","arguments":""}}}',
+    '{"type":"tool-call","toolCall":{"id":"b","type":"function","function":{"name":"time","arguments":"{}"}}}',
+    '{"type":"tool-call-delta","toolCallId":"a","delta":"{\\"city\\":"}',
+    '{"type":"tool-call-delta","toolCallId":"a","delta":"\\"Zürich\\"}"}',
+    '{"type":"finish","finishReason":"tool-calls"}',
+    '[DONE]',
+  ),
+  'reasoning, comments, named events and CRLF':
+    ': keep-alive\r\n\r\n' +
+    'event: reasoning\r\ndata: {"type":"reasoning-delta","textDelta":"Thinking…"}\r\n\r\n' +
+    'data: {"type":"reasoning-delta","textDelta":"","signature":"sig=="}\r\n\r\n' +
+    'data: {"type":"text-delta",\r\ndata: "textDelta":"multi-line data"}\r\n\r\n' +
+    'data: {"type":"finish","finishReason":"stop"}\r\n\r\n',
+};
 
 function streamFromFragments(bytes: Uint8Array, splitPoints: number[]): ReadableStream<Uint8Array> {
   const sorted = [...new Set(splitPoints.filter((p) => p > 0 && p < bytes.length))].sort(
@@ -51,10 +56,11 @@ function streamFromFragments(bytes: Uint8Array, splitPoints: number[]): Readable
   });
 }
 
-describe('SSE chunk-boundary fuzzing (real fixture bytes)', () => {
-  for (const [provider, scenario] of FIXTURES) {
-    it(`${provider}/${scenario}: decoded output is independent of network fragmentation`, async () => {
-      const bytes = loadFixture(provider, scenario);
+describe('SSE chunk-boundary fuzzing', () => {
+  for (const [name, text] of Object.entries(SAMPLES)) {
+    const bytes = new TextEncoder().encode(text);
+
+    it(`${name}: decoded output is independent of network fragmentation`, async () => {
       const groundTruth = await collectStreamChunks(streamFromFragments(bytes, []));
 
       await fc.assert(
@@ -69,16 +75,14 @@ describe('SSE chunk-boundary fuzzing (real fixture bytes)', () => {
       );
     });
 
-    it(`${provider}/${scenario}: survives one-byte-at-a-time fragmentation`, async () => {
-      const bytes = loadFixture(provider, scenario);
+    it(`${name}: survives one-byte-at-a-time fragmentation`, async () => {
       const groundTruth = await collectStreamChunks(streamFromFragments(bytes, []));
       const everyByte = Array.from({ length: bytes.length - 1 }, (_, i) => i + 1);
       const fragmented = await collectStreamChunks(streamFromFragments(bytes, everyByte));
       expect(fragmented).toEqual(groundTruth);
     });
 
-    it(`${provider}/${scenario}: survives a split exactly on the blank-line event terminator`, async () => {
-      const bytes = loadFixture(provider, scenario);
+    it(`${name}: survives a split exactly on the blank-line event terminator`, async () => {
       const text = new TextDecoder().decode(bytes);
       const blankLineOffsets: number[] = [];
       let searchFrom = 0;
@@ -95,6 +99,15 @@ describe('SSE chunk-boundary fuzzing (real fixture bytes)', () => {
       expect(fragmented).toEqual(groundTruth);
     });
   }
+
+  it('every sample decodes without error chunks', async () => {
+    for (const text of Object.values(SAMPLES)) {
+      const bytes = new TextEncoder().encode(text);
+      const chunks = await collectStreamChunks(streamFromFragments(bytes, []));
+      expect(chunks.length).toBeGreaterThan(2);
+      expect(chunks.filter((c) => c.type === 'error')).toEqual([]);
+    }
+  });
 
   it('survives a split mid-UTF-8-multibyte-sequence', async () => {
     // "café" — the é is a 2-byte UTF-8 sequence (0xC3 0xA9). Splitting

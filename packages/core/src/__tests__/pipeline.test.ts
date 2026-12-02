@@ -218,7 +218,7 @@ describe('runChat', () => {
     expect(response.message.content).toBe('The answer is 42.');
   });
 
-  it('flushes a trailing reasoning block with no signature (OpenAI-style)', async () => {
+  it('flushes a trailing reasoning block with no signature', async () => {
     vi.mocked(fetch).mockResolvedValue(
       createSSEResponse([
         '{"type":"reasoning-delta","textDelta":"Thinking..."}',
@@ -323,7 +323,7 @@ describe('runChat', () => {
     const body = JSON.parse(init.body);
     expect(body.model).toBe('gpt-4o');
     expect(body.temperature).toBe(0.7);
-    expect(body.max_tokens).toBe(100);
+    expect(body.maxTokens).toBe(100);
     expect(body.stream).toBe(true);
   });
 
@@ -363,8 +363,7 @@ describe('runChat', () => {
   });
 
   it('forwards a tool execution error in the request body (regression)', async () => {
-    // Regression test: previously ToolResult.error (an Error instance)
-    // was silently dropped, since JSON.stringify(new Error(...)) === '{}'.
+    // An Error instance serializes to `{}`, so its name and message must be sent explicitly.
     const fetchMock = vi
       .fn()
       .mockResolvedValue(
@@ -398,8 +397,12 @@ describe('runChat', () => {
 
     const [, init] = fetchMock.mock.calls[0];
     const body = JSON.parse(init.body);
-    expect(body.messages[0].tool_results[0].is_error).toBe(true);
-    expect(body.messages[0].tool_results[0].error.message).toBe('API timeout');
+    expect(body.messages[0].toolResults[0]).toEqual({
+      toolCallId: 'tc-1',
+      toolName: 'get_weather',
+      result: null,
+      error: { name: 'Error', message: 'API timeout' },
+    });
   });
 
   it('forwards generation parameters in the request body', async () => {
@@ -429,13 +432,13 @@ describe('runChat', () => {
 
     const [, init] = fetchMock.mock.calls[0];
     const body = JSON.parse(init.body);
-    expect(body.top_p).toBe(0.9);
+    expect(body.topP).toBe(0.9);
     expect(body.stop).toEqual(['\n\n']);
-    expect(body.presence_penalty).toBe(0.5);
-    expect(body.frequency_penalty).toBe(0.2);
+    expect(body.presencePenalty).toBe(0.5);
+    expect(body.frequencyPenalty).toBe(0.2);
     expect(body.seed).toBe(42);
-    expect(body.response_format).toEqual({ type: 'json_object' });
-    expect(body.tool_choice).toBe('required');
+    expect(body.responseFormat).toEqual({ type: 'json_object' });
+    expect(body.toolChoice).toBe('required');
   });
 
   it('preserves Content-Type header when auth middleware is used', async () => {
@@ -590,14 +593,9 @@ describe('runChat — non-streaming mode', () => {
   });
 
   it('sends stream:false and Accept: application/json in the request', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      createJSONResponse({
-        object: 'chat.completion',
-        choices: [
-          { index: 0, message: { role: 'assistant', content: 'Hi there' }, finish_reason: 'stop' },
-        ],
-      }),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(createJSONResponse({ message: { content: 'Hi there' } }));
     vi.stubGlobal('fetch', fetchMock);
 
     const { done } = runChat({
@@ -614,81 +612,57 @@ describe('runChat — non-streaming mode', () => {
     expect(body.stream).toBe(false);
   });
 
-  it('decodes a complete OpenAI-style JSON response into the same ChatResponse shape', async () => {
+  it('decodes a complete JSON response into the same ChatResponse shape', async () => {
     vi.mocked(fetch).mockResolvedValue(
       createJSONResponse({
-        object: 'chat.completion',
-        choices: [
-          {
-            index: 0,
-            message: { role: 'assistant', content: 'The answer is 42.' },
-            finish_reason: 'stop',
-          },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        message: {
+          content: 'Let me check.',
+          toolCalls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'get_weather', arguments: '{"city":"NYC"}' },
+            },
+          ],
+          reasoning: [{ text: 'Need the weather.', signature: 'sig' }],
+        },
+        finishReason: 'tool-calls',
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
       }),
     );
 
-    const { done } = runChat({
-      api: 'https://api.example.com/chat',
-      messages: [{ id: '1', role: 'user', content: 'What is the answer?' }],
-      stream: false,
-    });
-
-    const response = await done;
-    expect(response.message.content).toBe('The answer is 42.');
-    expect(response.finishReason).toBe('stop');
-    expect(response.usage).toEqual({ promptTokens: 10, completionTokens: 5, totalTokens: 15 });
-  });
-
-  it('decodes a complete Anthropic-style JSON response with a tool call', async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      createJSONResponse({
-        type: 'message',
-        role: 'assistant',
-        content: [
-          { type: 'text', text: 'Let me check.' },
-          { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: 'NYC' } },
-        ],
-        stop_reason: 'tool_use',
-        usage: { input_tokens: 20, output_tokens: 10 },
-      }),
-    );
-
-    const onChunk = vi.fn();
-    const { done } = runChat({
+    const response = await runChat({
       api: 'https://api.example.com/chat',
       messages: [{ id: '1', role: 'user', content: 'Weather in NYC?' }],
       stream: false,
-      onChunk,
-    });
+    }).done;
 
-    const response = await done;
     expect(response.message.content).toBe('Let me check.');
+    expect(response.message.toolCalls?.[0].function.arguments).toBe('{"city":"NYC"}');
+    expect(response.message.reasoning).toEqual([{ text: 'Need the weather.', signature: 'sig' }]);
     expect(response.finishReason).toBe('tool-calls');
-    expect(onChunk).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'tool-call',
-        toolCall: expect.objectContaining({
-          id: 'toolu_1',
-          function: expect.objectContaining({ name: 'get_weather' }),
-        }),
-      }),
+    expect(response.usage).toEqual({ promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+  });
+
+  it('rejects with a clear error when the body is not the CogniKit format', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      createJSONResponse({ choices: [{ message: { content: 'Hi' } }] }),
     );
+
+    await expect(
+      runChat({
+        api: 'https://api.example.com/chat',
+        messages: [{ id: '1', role: 'user', content: 'Hi' }],
+        stream: false,
+      }).done,
+    ).rejects.toThrow(/needs a "message" object/);
   });
 
   it('still retries a non-streaming request on a 5xx error', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(createErrorResponse(500))
-      .mockResolvedValueOnce(
-        createJSONResponse({
-          object: 'chat.completion',
-          choices: [
-            { index: 0, message: { role: 'assistant', content: 'Hi' }, finish_reason: 'stop' },
-          ],
-        }),
-      );
+      .mockResolvedValueOnce(createJSONResponse({ message: { content: 'Hi' } }));
     vi.stubGlobal('fetch', fetchMock);
 
     const { done } = runChat({
@@ -701,5 +675,292 @@ describe('runChat — non-streaming mode', () => {
     const response = await done;
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(response.message.content).toBe('Hi');
+  });
+});
+
+describe('runChat — assembling the reply', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const userMessage = [{ id: '1', role: 'user' as const, content: 'Hi' }];
+
+  it('assembles streamed tool calls from tool-call and tool-call-delta chunks', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          createSSEResponse([
+            '{"type":"tool-call","toolCall":{"id":"call_a","type":"function","function":{"name":"now","arguments":""}}}',
+            '{"type":"tool-call","toolCall":{"id":"call_b","type":"function","function":{"name":"search","arguments":""}}}',
+            '{"type":"tool-call-delta","toolCallId":"call_b","delta":"{\\"q\\":"}',
+            '{"type":"tool-call-delta","toolCallId":"call_b","delta":"\\"x\\"}"}',
+            '{"type":"finish","finishReason":"tool-calls","usage":{"promptTokens":3,"completionTokens":4}}',
+            '[DONE]',
+          ]),
+        ),
+    );
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.finishReason).toBe('tool-calls');
+    expect(response.message.toolCalls?.map((tc) => [tc.id, tc.function.arguments])).toEqual([
+      ['call_a', '{}'],
+      ['call_b', '{"q":"x"}'],
+    ]);
+    // totalTokens is filled in when the backend omits it.
+    expect(response.usage).toEqual({ promptTokens: 3, completionTokens: 4, totalTokens: 7 });
+  });
+
+  it('does not retry (and duplicate text) after output already reached the consumer', async () => {
+    const encoder = new TextEncoder();
+    let sent = false;
+    const interrupted = new Response(
+      new ReadableStream({
+        async pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(
+              encoder.encode('data: {"type":"text-delta","textDelta":"Hello "}\n\n'),
+            );
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 1));
+          controller.error(new TypeError('network reset'));
+        },
+      }),
+    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(interrupted)
+      .mockResolvedValueOnce(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"Hello world"}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const chunks: StreamChunk[] = [];
+    for await (const chunk of streamChat({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      retry: { maxRetries: 3, initialDelay: 1 },
+    })) {
+      chunks.push(chunk);
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const text = chunks
+      .filter((c) => c.type === 'text-delta')
+      .map((c) => (c.type === 'text-delta' ? c.textDelta : ''))
+      .join('');
+    expect(text).toBe('Hello ');
+    expect(chunks.at(-1)).toEqual(
+      expect.objectContaining({ type: 'error', code: 'STREAM_INTERRUPTED' }),
+    );
+  });
+
+  it('works where crypto.randomUUID is unavailable (non-secure context)', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array) => a.fill(7) });
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          createSSEResponse([
+            '{"type":"text-delta","textDelta":"ok"}',
+            '{"type":"finish","finishReason":"stop"}',
+          ]),
+        ),
+    );
+
+    const response = await runChat({ api: 'https://api.example.com/chat', messages: userMessage })
+      .done;
+
+    expect(response.message.content).toBe('ok');
+    expect(response.id).toMatch(/^[0-9a-f]{32}$/);
+  });
+});
+
+describe('streamChat — timeouts, cancellation and fetch options', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const userMessage = [{ id: '1', role: 'user' as const, content: 'Hi' }];
+  const encoder = new TextEncoder();
+
+  /** A Response that sends `first` (if any) and then stays silent until cancelled. */
+  function stallingResponse(first?: string): Response {
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          if (first) controller.enqueue(encoder.encode(first));
+        },
+      }),
+    );
+  }
+
+  async function collect(options: Parameters<typeof streamChat>[0]): Promise<StreamChunk[]> {
+    const chunks: StreamChunk[] = [];
+    for await (const chunk of streamChat(options)) chunks.push(chunk);
+    return chunks;
+  }
+
+  it('times out a backend that never responds, retries, then reports TIMEOUT', async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }),
+    );
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock as unknown as typeof fetch,
+      timeout: 30,
+      retry: { maxRetries: 1, initialDelay: 1 },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(chunks.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'error',
+        code: 'TIMEOUT',
+        error: expect.stringContaining('30 ms'),
+      }),
+    );
+  });
+
+  it('ends with STREAM_INTERRUPTED when the backend goes silent after output', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(stallingResponse('data: {"type":"text-delta","textDelta":"Hel"}\n\n'));
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      timeout: 30,
+    });
+
+    expect(chunks[0]).toEqual({ type: 'text-delta', textDelta: 'Hel' });
+    expect(chunks.at(-1)).toEqual(
+      expect.objectContaining({
+        code: 'STREAM_INTERRUPTED',
+        error: expect.stringContaining('Timed out'),
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not time out while the consumer is slow to read', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"a"}',
+          '{"type":"text-delta","textDelta":"b"}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    const chunks: StreamChunk[] = [];
+    for await (const chunk of streamChat({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      timeout: 30,
+    })) {
+      chunks.push(chunk);
+      await new Promise((r) => setTimeout(r, 60)); // slower than the timeout
+    }
+    expect(chunks.map((c) => c.type)).toEqual(['text-delta', 'text-delta', 'finish']);
+  });
+
+  it('timeout: 0 disables the timeout', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue(stallingResponse());
+    setTimeout(() => controller.abort(), 80);
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      timeout: 0,
+      abortSignal: controller.signal,
+    });
+    expect(chunks.at(-1)).toEqual(expect.objectContaining({ code: 'ABORTED' }));
+  });
+
+  it('stops immediately when aborted during a long Retry-After wait', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue(createErrorResponse(503, { 'retry-after': '120' }));
+    setTimeout(() => controller.abort(), 20);
+    const start = Date.now();
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      abortSignal: controller.signal,
+    });
+
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(chunks.at(-1)).toEqual(expect.objectContaining({ type: 'error', code: 'ABORTED' }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports ABORTED (not STREAM_INTERRUPTED) when the caller stops mid-stream', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(stallingResponse('data: {"type":"text-delta","textDelta":"Hel"}\n\n'));
+    vi.stubGlobal('fetch', fetchMock);
+    setTimeout(() => controller.abort(), 20);
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      abortSignal: controller.signal,
+    });
+    expect(chunks[0]).toEqual({ type: 'text-delta', textDelta: 'Hel' });
+    expect(chunks.at(-1)).toEqual(expect.objectContaining({ code: 'ABORTED' }));
+  });
+
+  it('uses the given fetch instead of the global one, and passes credentials', async () => {
+    const globalFetch = vi.fn();
+    vi.stubGlobal('fetch', globalFetch);
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(createSSEResponse(['{"type":"finish","finishReason":"stop"}']));
+
+    await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: customFetch,
+      credentials: 'include',
+    });
+
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(customFetch).toHaveBeenCalledTimes(1);
+    expect(customFetch.mock.calls[0][1].credentials).toBe('include');
+  });
+});
+
+describe('streamChat — stream endings', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('adds a finish when the backend omits it, but not after an error chunk', async () => {
+    const run = async (lines: string[]) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(createSSEResponse(lines)));
+      const chunks: StreamChunk[] = [];
+      for await (const c of streamChat({ api: 'https://x', messages: [] })) chunks.push(c);
+      return chunks.map((c) => c.type);
+    };
+    expect(await run(['{"type":"text-delta","textDelta":"a"}'])).toEqual(['text-delta', 'finish']);
+    expect(
+      await run(['{"type":"text-delta","textDelta":"a"}', '{"type":"error","error":"boom"}']),
+    ).toEqual(['text-delta', 'error']);
   });
 });

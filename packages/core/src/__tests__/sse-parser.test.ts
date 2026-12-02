@@ -315,3 +315,78 @@ describe('parseSSEStream — abort', () => {
     expect(events[0].data).toBe('hello');
   });
 });
+
+describe('parseSSEStream — resource cleanup (regressions)', () => {
+  function manyChunks(count: number): ReadableStream<Uint8Array> {
+    const encoder = new TextEncoder();
+    let i = 0;
+    return new ReadableStream({
+      pull(controller) {
+        if (i++ < count) controller.enqueue(encoder.encode(`data: ${i}\n\n`));
+        else controller.close();
+      },
+    });
+  }
+
+  it('registers one abort listener per stream, not one per read, and removes it', async () => {
+    const controller = new AbortController();
+    let added = 0;
+    let removed = 0;
+    const add = controller.signal.addEventListener.bind(controller.signal);
+    const remove = controller.signal.removeEventListener.bind(controller.signal);
+    controller.signal.addEventListener = ((...args: Parameters<typeof add>) => {
+      added++;
+      return add(...args);
+    }) as typeof add;
+    controller.signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+      removed++;
+      return remove(...args);
+    }) as typeof remove;
+
+    let events = 0;
+    for await (const _ of parseSSEStream(manyChunks(200), controller.signal)) events++;
+
+    expect(events).toBe(200);
+    expect(added).toBe(1);
+    expect(removed).toBe(1);
+  });
+
+  it('cancels the underlying stream when the consumer stops early', async () => {
+    let cancelled = false;
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(encoder.encode('data: x\n\n'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+
+    for await (const _ of parseSSEStream(stream)) break;
+
+    expect(cancelled).toBe(true);
+  });
+
+  it('cancels the underlying stream on abort', async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull() {
+        return new Promise(() => {}); // never produces data
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const controller = new AbortController();
+    const iterating = (async () => {
+      for await (const _ of parseSSEStream(stream, controller.signal)) {
+        // no events expected
+      }
+    })();
+    controller.abort();
+
+    await expect(iterating).rejects.toThrow();
+    expect(cancelled).toBe(true);
+  });
+});

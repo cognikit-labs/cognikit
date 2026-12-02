@@ -1,7 +1,0 @@
-{
-  "provider": "anthropic",
-  "scenario": "extended-thinking",
-  "source": "hand-crafted from Anthropic's public extended thinking streaming documentation — NOT a live-recorded response. Run `pnpm fixtures:record anthropic` with a real ANTHROPIC_API_KEY to replace with a real capture.",
-  "recordedAt": null,
-  "model": "claude-sonnet-4-5-20250929"
-}

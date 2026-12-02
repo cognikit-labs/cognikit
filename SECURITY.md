@@ -66,8 +66,7 @@ To help us triage and resolve your report efficiently, please include:
 The following are in scope for our security program:
 
 - `@cognikit/core` — Core runtime and protocol handling
-- `@cognikit/react` — React hooks and components
-- `create-cognikit` — Project scaffolding CLI
+- `@cognikit/core/react` — React hooks
 - All example applications and the playground
 
 The following are **out of scope**:

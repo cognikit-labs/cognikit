@@ -38,7 +38,7 @@ body:
       description: Which packages would this feature affect?
       options:
         - label: "@cognikit/core"
-        - label: "@cognikit/react"
+        - label: "@cognikit/core/react (useChat)"
         - label: "Docs / playground"
 
   - type: textarea

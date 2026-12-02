@@ -1,0 +1,24 @@
+{
+  "name": "reference-backend",
+  "private": true,
+  "version": "0.0.0",
+  "description": "A minimal CogniKit protocol backend: the worked example from docs/protocol.md and the server the end-to-end tests run against.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "dev": "tsc -b tsconfig.build.json && node dist/index.js",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "devDependencies": {
+    "@cognikit/core": "workspace:*",
+    "@types/node": "^22.10.5",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1",
+    "xstate": "^5.19.0"
+  }
+}

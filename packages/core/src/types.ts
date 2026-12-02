@@ -216,6 +216,21 @@ export interface ChatOptions {
    */
   stream?: boolean;
   headers?: Record<string, string>;
+  /**
+   * Cookie handling for the request, passed to `fetch`. Set `'include'` to
+   * send cookies to a backend on another origin (it must allow credentials
+   * in its CORS headers). Default: the `fetch` default (`'same-origin'`).
+   */
+  credentials?: RequestCredentials;
+  /**
+   * Longest silence allowed from the backend, in ms — while waiting for the
+   * response and between bytes of the stream. On expiry the request is
+   * aborted: before any output it is retried like a network error; after
+   * output the stream ends with a `STREAM_INTERRUPTED` error. Backends can
+   * send `: keep-alive` comments during long pauses. Default 60000; `0`
+   * disables it.
+   */
+  timeout?: number;
   abortSignal?: AbortSignal;
 }
 

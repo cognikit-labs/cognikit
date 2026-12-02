@@ -11,7 +11,7 @@
   <a href="https://github.com/cognikit-labs/cognikit/actions/workflows/ci.yml"><img src="https://github.com/cognikit-labs/cognikit/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-> **Early stage.** [`@cognikit/core`](./packages/core) is the only published package. React hooks (`useChat`) are next — see the [roadmap](./ROADMAP.md).
+> **Early stage.** One package, [`@cognikit/core`](./packages/core), with a React hook at `@cognikit/core/react`. See the [roadmap](./ROADMAP.md).
 
 ## What it is
 
@@ -22,7 +22,7 @@ Your frontend sends the conversation to **your backend** — written in any lang
 - gives you typed chunks — text, tool calls, reasoning, usage, errors — and the assembled final message
 - retries failed requests, supports stopping, and reports off-spec backend output as clear errors
 
-It has no UI dependencies and runs in browsers, Node.js, Deno and Cloudflare Workers.
+Its main entry has no UI dependencies and runs in browsers, Node.js, Deno and Cloudflare Workers. React apps import `useChat` from `@cognikit/core/react` — same package, no second install.
 
 ## Install
 
@@ -32,7 +32,18 @@ npm install @cognikit/core
 
 ## Quick start
 
-Get the finished reply:
+In React:
+
+```tsx
+import { useChat } from '@cognikit/core/react';
+
+function Chat() {
+  const { messages, status, send, stop } = useChat({ api: '/api/chat' }); // your backend
+  // render messages; call send(text) on submit and stop() while status is 'streaming'
+}
+```
+
+Without React, get the finished reply:
 
 ```ts
 import { runChat } from '@cognikit/core';
@@ -92,22 +103,23 @@ A request flows through five files in [`packages/core/src`](./packages/core/src)
    ▼
  chunks ──► your code               runChat assembles the reply (stream/accumulate.ts)
                                     chatMachine keeps multi-turn UI state (state/chat-machine.ts)
+                                    useChat wraps both for React (react/chat-store.ts, react/use-chat.ts)
 ```
 
-[`types.ts`](./packages/core/src/types.ts) defines `Message` and `StreamChunk`, the vocabulary everything else uses. The rest is optional add-ons: middleware, retry policy, request dedup and `stream: false` decoding.
+[`types.ts`](./packages/core/src/types.ts) defines `Message` and `StreamChunk`, the vocabulary everything else uses. The rest is optional add-ons: middleware, retry policy, request dedup and `stream: false` decoding. For the full walkthrough — every file, the call chain, tests and where to change what — see the [Codebase Guide](./docs/codebase-guide.md).
 
 ## Repository layout
 
 ```
-packages/core/      @cognikit/core — the library (the only real code today)
-packages/react/     @cognikit/react — placeholder; useChat goes here next
-apps/playground/    demo app
-apps/docs/          docs site
-docs/               architecture notes and decision records (ADRs)
+packages/core/      @cognikit/core — the library; src/react/ is the @cognikit/core/react hook
+apps/reference-backend/  a protocol backend for tests and demos
+apps/playground/    a chat page on useChat (pnpm playground:dev)
+docs/               protocol spec, architecture notes, decision records (ADRs)
 ```
 
 ## Documentation
 
+- [Codebase guide](./docs/codebase-guide.md) — for maintainers: every file, reading order, the request traced end to end
 - [Protocol spec](./docs/protocol.md) — what your backend receives and sends, with examples
 - [Core API reference](./packages/core/README.md) — every export and known limitations
 - [Roadmap](./ROADMAP.md) — what's planned

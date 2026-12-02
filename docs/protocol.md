@@ -95,7 +95,7 @@ data: {"type":"finish","finishReason":"stop"}
 
 ### Rules
 
-1. Send `finish` last. If the stream ends without one, the client assumes `finishReason: "stop"`.
+1. Send `finish` last. If the stream ends without one, the client assumes `finishReason: "stop"` — unless the stream sent an `error` chunk, in which case it ends with that error.
 2. A tool call's arguments may arrive whole in the `tool-call` chunk, as `tool-call-delta` pieces, or both — the client concatenates them. A call that never gets arguments is treated as `"{}"`.
 3. The client ignores: `event:` names, `id:` fields, comment lines (`: keep-alive`), `data: [DONE]`, and chunk types it doesn't know. So you can add new types without breaking old clients.
 4. The client reports as `error` chunks (never crashes): invalid JSON (`PARSE_ERROR`) and chunks missing a required field (`INVALID_CHUNK`, with a message naming the field). If you see these in the browser, your backend sent something off-spec.
@@ -142,14 +142,17 @@ Only `message` is required. The client turns this into the same chunks a stream 
 | HTTP `429` or `5xx` | Retried with backoff (default 3 times). A `Retry-After` header (seconds or HTTP date) is honored. |
 | Network failure before any output | Retried like `5xx`. |
 | Failure after output was sent | Not retried — that would repeat text. Ends with an `error` chunk, code `STREAM_INTERRUPTED`. |
+| No bytes for `timeout` ms (default 60 s) — before the response or between chunks | Treated like a network failure: retried before output (final code `TIMEOUT`), `STREAM_INTERRUPTED` after. Send `: keep-alive` comment lines during long pauses (e.g. a slow tool) to keep the connection alive. |
 | `error` chunk you send | Passed to the app; `runChat()` rejects with its message. |
-| User presses stop | The client closes the connection. Stop generating when you detect the disconnect, to save cost. |
+| User presses stop | The client closes the connection (also during a retry wait) and reports `ABORTED`. Stop generating when you detect the disconnect, to save cost. |
 
 Error bodies for non-2xx responses can be any text; the first 200 characters appear in the client's error message.
 
 ## 5. Backend examples
 
-Each example streams a reply from `generateReply(messages)` — your code that calls a model, an agent, or anything else and yields text pieces.
+A complete, runnable backend covering every case in this spec — text, tool calls, reasoning, keep-alives, errors, retries — is in [`apps/reference-backend`](../apps/reference-backend/src/server.ts) (plain Node, no dependencies).
+
+Each example below streams a reply from `generateReply(messages)` — your code that calls a model, an agent, or anything else and yields text pieces.
 
 ### JavaScript (Web standard: Next.js route handlers, Hono, Bun, Deno, Cloudflare Workers)
 
@@ -240,3 +243,5 @@ async def chat(request: Request):
 - [ ] `finish` is the last chunk; `finishReason: "tool-calls"` when the turn ends in tool calls.
 - [ ] Errors you can detect before streaming use an HTTP status; errors mid-stream use an `error` chunk.
 - [ ] Generation stops when the client disconnects.
+- [ ] Pauses longer than a few seconds (slow tools, long thinking) send `: keep-alive` comments, so clients don't time out.
+- [ ] Check it against the [reference backend's end-to-end tests](../apps/reference-backend/src/__tests__/e2e.test.ts) or the playground (`pnpm playground:dev`).

@@ -2,43 +2,35 @@
 
 ## What is CogniKit?
 
-CogniKit is a modular, open-source toolkit for building AI-powered user interfaces. It provides framework-agnostic core utilities (streaming, types, state machines) and a rich set of React hooks and components (chat, voice, tool calling, artifacts) that make it fast and easy to build production-ready AI applications.
+CogniKit is the frontend half of AI chat, for apps that bring their own backend. Your backend — in any language — runs the model, agents, tools and API keys, and streams replies in the small [CogniKit protocol](./docs/protocol.md). `@cognikit/core` sends the conversation, decodes and validates the stream into typed chunks, and assembles the reply; React apps use `useChat` from `@cognikit/core/react`.
 
 ---
 
 ## How is this different from the Vercel AI SDK?
 
-Both CogniKit and the Vercel AI SDK solve similar problems, but with different philosophies:
+The AI SDK is a full-stack toolkit: its frontend hooks are designed to work with its own server-side libraries and provider integrations. CogniKit only covers the frontend and a documented wire protocol:
 
-| | CogniKit | Vercel AI SDK |
-| - | ------ | ------------- |
-| **Framework support** | Framework-agnostic core with dedicated adapters | React/Vue/Svelte via shared core |
-| **Design philosophy** | Headless, composable primitives | Full-stack, integrated with Vercel |
-| **Styling** | Bring your own; no styling opinions | Provides styled components |
-| **Provider model** | Provider-agnostic; BYO model endpoint | Tight integration with Vercel AI providers |
-| **State management** | XState v5 state machines | Internal reactive state |
-| **Accessibility** | WCAG 2.1 AA by default on every component | Varies by component |
-| **License** | MIT | Apache 2.0 (some packages) |
+- **Any backend language.** A Python, Go or Java backend implements the protocol directly — no JavaScript server SDK required. The [spec](./docs/protocol.md) includes FastAPI, Express and Web-standard examples.
+- **No provider code in CogniKit.** It never calls model providers or decodes their formats; your backend owns that.
+- **Strict about the contract.** Off-spec backend output becomes a clear error naming the missing field, instead of silently rendering nothing.
 
-We designed CogniKit to be the _frontend_ platform — it doesn't prescribe your backend, model provider, or deployment platform. It works with any API that speaks our streaming protocol.
+If your backend is already built with the AI SDK in Node.js, its own hooks are likely the better fit.
 
 ---
 
 ## What frameworks are supported?
 
-**Today**: React 18+ (including Next.js App Router and Pages Router, Remix, Vite, and any React-based framework).
+**Today**: `@cognikit/core`, which works with any framework or none — browsers, Node.js, Deno, Bun and Cloudflare Workers.
 
-**Coming soon**: Vue 3, Svelte 5, and SolidJS adapters are on our post-1.0 roadmap.
+**React**: `useChat` from `@cognikit/core/react` — same package, React 18 or 19.
 
-The `@cognikit/core` package runs anywhere JavaScript runs — Node.js, Deno, Bun, Cloudflare Workers, and browsers.
+**Later**: Vue and Svelte bindings, as subpaths of the same package, if there is demand.
 
 ---
 
 ## When will 1.0 be released?
 
-We're targeting a **v1.0.0-beta** release once Phase 10 (Templates) is complete, followed by a stabilization period. A stable **v1.0.0** will follow after community feedback and any necessary API refinements.
-
-Check the [Roadmap](./ROADMAP.md) for the current phase status. We publish pre-release versions (`0.x.0-alpha`) as each phase completes, so you can start using CogniKit today.
+After the React hook and the backend kit (conformance checker and helpers) are out and have been used in real apps, so the protocol has proven stable. Until then, `0.x` minor versions may contain breaking changes, always documented in the changelog. See the [Roadmap](./ROADMAP.md) for current status.
 
 ---
 
@@ -93,7 +85,7 @@ This keeps CogniKit lightweight, avoids vendor lock-in, and lets you switch prov
 
 ## Does CogniKit work with Next.js Server Components?
 
-Yes. The React package is designed to work with React Server Components (RSC) where applicable. The core hooks are client-side (they manage interactive state), but components like `ChatMessages` can receive server-fetched initial data and hydrate on the client.
+Yes. `useChat` is a client hook (use it in a `'use client'` component). It renders on the server with its initial state, so you can load a saved conversation on the server and pass it as `initialMessages`.
 
 ---
 
@@ -121,7 +113,7 @@ The streaming pipeline in `@cognikit/core` supports:
 - **Abort signals**: Cancel in-flight requests at any time
 - **Automatic retry**: Configurable exponential backoff for network failures
 
-The React hooks (`useChat`, `useCompletion`) handle the streaming lifecycle for you — connecting, buffering, parsing, and updating the UI incrementally.
+In React, `useChat` handles the whole streaming lifecycle for you — connecting, parsing, updating the UI as chunks arrive, stopping and retrying.
 
 ---
 

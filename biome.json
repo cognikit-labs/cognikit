@@ -71,5 +71,26 @@
         "useKeyWithClickEvents": "warn"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "include": ["packages/core/src/**"],
+      "ignore": ["packages/core/src/react/**", "packages/core/src/__tests__/react/**"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "react": "React may only be imported under packages/core/src/react \u2014 the main @cognikit/core entry must stay framework-free.",
+                  "react-dom": "React may only be imported under packages/core/src/react \u2014 the main @cognikit/core entry must stay framework-free."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

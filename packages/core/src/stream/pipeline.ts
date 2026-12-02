@@ -49,6 +49,19 @@ export interface StreamPipelineOptions extends ChatOptions {
   middleware?: StreamMiddleware[];
   /** Share one in-flight request between identical concurrent calls. */
   dedupCache?: ReturnType<typeof import('../dedup.js').createDedupCache>;
+  /** `fetch` implementation to use (SSR, auth wrappers, tests). Default: the global `fetch`. */
+  fetch?: typeof fetch;
+}
+
+/** Default for `ChatOptions.timeout`: longest silence from the backend, in ms. */
+export const DEFAULT_TIMEOUT = 60_000;
+
+/** Thrown inside the pipeline when the backend stays silent longer than `timeout`. */
+function timeoutError(ms: number): Error {
+  return Object.assign(new Error(`Timed out: no data from the backend for ${ms} ms`), {
+    name: 'TimeoutError',
+    code: 'TIMEOUT',
+  });
 }
 
 /**
@@ -123,9 +136,36 @@ async function validateResponse(response: Response): Promise<void> {
   throw errorFromResponse(response, body);
 }
 
+/**
+ * One HTTP round trip. A per-attempt AbortController combines the caller's
+ * signal with the silence timeout; the timer is paused while the consumer
+ * handles a chunk, so slow consumers never cause a timeout.
+ */
 async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<StreamChunk> {
   const body = buildRequestBody(options);
   const headers = buildHeaders(options);
+  const timeoutMs = options.timeout ?? DEFAULT_TIMEOUT;
+  const attempt = new AbortController();
+  const userSignal = options.abortSignal;
+
+  if (userSignal?.aborted) {
+    throw new DOMException('The operation was aborted', 'AbortError');
+  }
+  const onUserAbort = () => attempt.abort(userSignal?.reason);
+  userSignal?.addEventListener('abort', onUserAbort, { once: true });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const pause = () => clearTimeout(timer);
+  const arm = () => {
+    pause();
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        attempt.abort(timeoutError(timeoutMs));
+      }, timeoutMs);
+    }
+  };
 
   const mw = options.middleware;
   let api = options.api;
@@ -133,37 +173,53 @@ async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<S
     method: 'POST',
     headers,
     body: JSON.stringify(body),
-    signal: options.abortSignal,
+    ...(options.credentials ? { credentials: options.credentials } : {}),
   };
-
   if (mw?.length) {
     const result = applyRequestMiddleware(mw, { url: api, init, body });
     api = result.url;
     init = result.init;
   }
 
-  if (options.abortSignal?.aborted) {
-    throw new DOMException('The operation was aborted', 'AbortError');
-  }
+  try {
+    arm();
+    const response = await (options.fetch ?? fetch)(api, { ...init, signal: attempt.signal });
+    await validateResponse(response);
 
-  const response = await fetch(api, init);
-  await validateResponse(response);
-
-  if (options.stream === false) {
-    // Same chunks as a stream would give, all at once.
-    const json = (await response.json()) as Record<string, unknown>;
-    for (const chunk of decodeResponse(json)) {
-      yield chunk;
+    if (options.stream === false) {
+      // Same chunks as a stream would give, all at once.
+      const json = (await response.json()) as Record<string, unknown>;
+      pause();
+      for (const chunk of decodeResponse(json)) {
+        yield chunk;
+      }
+      return;
     }
-    return;
-  }
 
-  if (!response.body) {
-    throw new Error('Response body is empty — expected a ReadableStream');
-  }
+    if (!response.body) {
+      throw new Error('Response body is empty — expected a ReadableStream');
+    }
 
-  for await (const chunk of readStreamChunks(response.body, options.abortSignal)) {
-    yield chunk;
+    // Every network read restarts the silence timer.
+    const watched = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(bytes, controller) {
+          arm();
+          controller.enqueue(bytes);
+        },
+      }),
+      { signal: attempt.signal },
+    );
+    for await (const chunk of readStreamChunks(watched, attempt.signal)) {
+      pause();
+      yield chunk;
+      arm();
+    }
+  } catch (err) {
+    throw timedOut ? timeoutError(timeoutMs) : err;
+  } finally {
+    pause();
+    userSignal?.removeEventListener('abort', onUserAbort);
   }
 }
 
@@ -207,6 +263,7 @@ async function* streamCore(
     let yieldedOutput = false;
     try {
       let hadFinish = false;
+      let hadError = false;
 
       for await (let chunk of executeRequest(options)) {
         if (mw?.length) {
@@ -218,12 +275,12 @@ async function* streamCore(
         if (chunk.type !== 'metadata') yieldedOutput = true;
         yield chunk;
 
-        if (chunk.type === 'finish') {
-          hadFinish = true;
-        }
+        if (chunk.type === 'finish') hadFinish = true;
+        if (chunk.type === 'error') hadError = true;
       }
 
-      if (!hadFinish) {
+      // A stream that ends without `finish` is complete — unless it ended with an error.
+      if (!hadFinish && !hadError) {
         const finishChunk: FinishChunk = { type: 'finish', finishReason: 'stop' };
         yield finishChunk;
       }
@@ -241,6 +298,11 @@ async function* streamCore(
       }
 
       const retryable = errorFromException(err);
+
+      if (options.abortSignal?.aborted) {
+        yield { type: 'error', error: 'Request aborted', code: 'ABORTED' };
+        return;
+      }
 
       if (yieldedOutput) {
         yield {
@@ -277,7 +339,7 @@ async function* streamCore(
           },
         };
 
-        await sleep(delay);
+        await sleep(delay, options.abortSignal);
         if (options.abortSignal?.aborted) {
           yield { type: 'error', error: 'Request aborted', code: 'ABORTED' };
           return;
@@ -288,7 +350,7 @@ async function* streamCore(
       const errorChunk: ErrorChunk = {
         type: 'error',
         error: err instanceof Error ? err.message : String(err),
-        code: 'STREAM_ERROR',
+        code: (err as { code?: unknown })?.code === 'TIMEOUT' ? 'TIMEOUT' : 'STREAM_ERROR',
       };
       yield errorChunk;
       return;

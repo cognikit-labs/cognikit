@@ -63,6 +63,7 @@ export {
   // Full pipeline
   streamChat,
   runChat,
+  DEFAULT_TIMEOUT,
   // Middleware
   authMiddleware,
   debugMiddleware,

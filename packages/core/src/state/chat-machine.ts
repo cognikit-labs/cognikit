@@ -36,7 +36,10 @@ export interface ChatMachineContext {
 export type ChatMachineEvent =
   | { type: 'SEND'; messages: Message[] }
   | { type: 'CHUNK'; chunk: StreamChunk }
-  | { type: 'DONE' }
+  /** `messageId` sets the committed reply's id (e.g. to keep a UI key stable). */
+  | { type: 'DONE'; messageId?: string }
+  /** Replace the conversation without sending (load or edit history). Not allowed mid-request. */
+  | { type: 'SET_MESSAGES'; messages: Message[] }
   | { type: 'ERROR'; error: string }
   | { type: 'ABORT' }
   | { type: 'RETRY' }
@@ -63,6 +66,7 @@ const EMPTY_RESPONSE = {
  *                    └───────────ABORT─────┴───────► aborted
  *
  *   done / error / aborted ──SEND──► connecting   (next turn)
+ *   idle / done / error / aborted ──SET_MESSAGES──► idle   (load or edit history)
  *   any state but connecting/streaming ──RESET──► idle
  * ```
  *
@@ -87,6 +91,7 @@ export const chatMachine = createMachine({
       on: {
         SEND: { target: 'connecting', actions: 'startRequest' },
         RESET: { actions: 'reset' },
+        SET_MESSAGES: { actions: 'setMessages' },
       },
     },
 
@@ -115,6 +120,7 @@ export const chatMachine = createMachine({
       on: {
         SEND: { target: 'connecting', actions: 'startRequest' },
         RESET: { target: 'idle', actions: 'reset' },
+        SET_MESSAGES: { target: 'idle', actions: 'setMessages' },
       },
     },
 
@@ -125,6 +131,7 @@ export const chatMachine = createMachine({
         RETRY: { target: 'connecting', actions: 'clearResponse' },
         SEND: { target: 'connecting', actions: 'startRequest' },
         RESET: { target: 'idle', actions: 'reset' },
+        SET_MESSAGES: { target: 'idle', actions: 'setMessages' },
       },
     },
 
@@ -133,6 +140,7 @@ export const chatMachine = createMachine({
       on: {
         SEND: { target: 'connecting', actions: 'startRequest' },
         RESET: { target: 'idle', actions: 'reset' },
+        SET_MESSAGES: { target: 'idle', actions: 'setMessages' },
       },
     },
   },
@@ -169,12 +177,17 @@ export const chatMachine = createMachine({
       };
     }),
 
-    commitResponse: assign(({ context }) => {
+    setMessages: assign(({ event }) => {
+      if (event.type !== 'SET_MESSAGES') return {};
+      return { messages: event.messages, ...EMPTY_RESPONSE };
+    }),
+
+    commitResponse: assign(({ context, event }) => {
       const hasOutput =
         context.streamBuffer !== '' || context.toolCalls.length > 0 || context.reasoning.length > 0;
       if (!hasOutput) return {};
       const reply: Message = {
-        id: generateId(),
+        id: (event.type === 'DONE' && event.messageId) || generateId(),
         role: 'assistant',
         content: context.streamBuffer,
         createdAt: new Date(),

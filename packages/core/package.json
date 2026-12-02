@@ -13,7 +13,7 @@
   "bugs": {
     "url": "https://github.com/cognikit-labs/cognikit/issues"
   },
-  "keywords": ["ai", "sdk", "react", "typescript", "frontend", "llm", "agent", "copilot"],
+  "keywords": ["ai", "chat", "sse", "streaming", "react", "typescript", "frontend", "llm"],
   "publishConfig": {
     "access": "public"
   },
@@ -23,15 +23,24 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react/index.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "react": ["./dist/react/index.d.ts"]
     }
   },
   "scripts": {
     "prepack": "cp ../../LICENSE ./LICENSE",
-    "build": "pnpm clean && tsc -b",
-    "dev": "tsc -b --watch",
-    "lint": "biome check src",
+    "build": "pnpm clean && tsc -b tsconfig.build.json",
+    "dev": "tsc -b tsconfig.build.json --watch",
+    "lint": "cd ../.. && biome check packages/core/src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -44,8 +53,12 @@
   "devDependencies": {
     "@size-limit/preset-small-lib": "^11.1.4",
     "@types/node": "^22.10.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
     "@vitest/coverage-v8": "^3.2.7",
     "fast-check": "^3.23.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "size-limit": "^11.1.4",
     "vitest": "^3.1.1"
   },
@@ -54,6 +67,20 @@
       "name": "@cognikit/core (ESM)",
       "path": "dist/index.js",
       "limit": "18 KB"
+    },
+    {
+      "name": "@cognikit/core/react (ESM, React excluded)",
+      "path": "dist/react/index.js",
+      "limit": "20 KB",
+      "ignore": ["react"]
     }
-  ]
+  ],
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
 }

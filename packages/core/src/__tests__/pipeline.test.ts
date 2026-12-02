@@ -784,3 +784,183 @@ describe('runChat — assembling the reply', () => {
     expect(response.id).toMatch(/^[0-9a-f]{32}$/);
   });
 });
+
+describe('streamChat — timeouts, cancellation and fetch options', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const userMessage = [{ id: '1', role: 'user' as const, content: 'Hi' }];
+  const encoder = new TextEncoder();
+
+  /** A Response that sends `first` (if any) and then stays silent until cancelled. */
+  function stallingResponse(first?: string): Response {
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          if (first) controller.enqueue(encoder.encode(first));
+        },
+      }),
+    );
+  }
+
+  async function collect(options: Parameters<typeof streamChat>[0]): Promise<StreamChunk[]> {
+    const chunks: StreamChunk[] = [];
+    for await (const chunk of streamChat(options)) chunks.push(chunk);
+    return chunks;
+  }
+
+  it('times out a backend that never responds, retries, then reports TIMEOUT', async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }),
+    );
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock as unknown as typeof fetch,
+      timeout: 30,
+      retry: { maxRetries: 1, initialDelay: 1 },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(chunks.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'error',
+        code: 'TIMEOUT',
+        error: expect.stringContaining('30 ms'),
+      }),
+    );
+  });
+
+  it('ends with STREAM_INTERRUPTED when the backend goes silent after output', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(stallingResponse('data: {"type":"text-delta","textDelta":"Hel"}\n\n'));
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      timeout: 30,
+    });
+
+    expect(chunks[0]).toEqual({ type: 'text-delta', textDelta: 'Hel' });
+    expect(chunks.at(-1)).toEqual(
+      expect.objectContaining({
+        code: 'STREAM_INTERRUPTED',
+        error: expect.stringContaining('Timed out'),
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not time out while the consumer is slow to read', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        createSSEResponse([
+          '{"type":"text-delta","textDelta":"a"}',
+          '{"type":"text-delta","textDelta":"b"}',
+          '{"type":"finish","finishReason":"stop"}',
+        ]),
+      );
+    const chunks: StreamChunk[] = [];
+    for await (const chunk of streamChat({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      timeout: 30,
+    })) {
+      chunks.push(chunk);
+      await new Promise((r) => setTimeout(r, 60)); // slower than the timeout
+    }
+    expect(chunks.map((c) => c.type)).toEqual(['text-delta', 'text-delta', 'finish']);
+  });
+
+  it('timeout: 0 disables the timeout', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue(stallingResponse());
+    setTimeout(() => controller.abort(), 80);
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      timeout: 0,
+      abortSignal: controller.signal,
+    });
+    expect(chunks.at(-1)).toEqual(expect.objectContaining({ code: 'ABORTED' }));
+  });
+
+  it('stops immediately when aborted during a long Retry-After wait', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue(createErrorResponse(503, { 'retry-after': '120' }));
+    setTimeout(() => controller.abort(), 20);
+    const start = Date.now();
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: fetchMock,
+      abortSignal: controller.signal,
+    });
+
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(chunks.at(-1)).toEqual(expect.objectContaining({ type: 'error', code: 'ABORTED' }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports ABORTED (not STREAM_INTERRUPTED) when the caller stops mid-stream', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(stallingResponse('data: {"type":"text-delta","textDelta":"Hel"}\n\n'));
+    vi.stubGlobal('fetch', fetchMock);
+    setTimeout(() => controller.abort(), 20);
+    const chunks = await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      abortSignal: controller.signal,
+    });
+    expect(chunks[0]).toEqual({ type: 'text-delta', textDelta: 'Hel' });
+    expect(chunks.at(-1)).toEqual(expect.objectContaining({ code: 'ABORTED' }));
+  });
+
+  it('uses the given fetch instead of the global one, and passes credentials', async () => {
+    const globalFetch = vi.fn();
+    vi.stubGlobal('fetch', globalFetch);
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(createSSEResponse(['{"type":"finish","finishReason":"stop"}']));
+
+    await collect({
+      api: 'https://api.example.com/chat',
+      messages: userMessage,
+      fetch: customFetch,
+      credentials: 'include',
+    });
+
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(customFetch).toHaveBeenCalledTimes(1);
+    expect(customFetch.mock.calls[0][1].credentials).toBe('include');
+  });
+});
+
+describe('streamChat — stream endings', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('adds a finish when the backend omits it, but not after an error chunk', async () => {
+    const run = async (lines: string[]) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(createSSEResponse(lines)));
+      const chunks: StreamChunk[] = [];
+      for await (const c of streamChat({ api: 'https://x', messages: [] })) chunks.push(c);
+      return chunks.map((c) => c.type);
+    };
+    expect(await run(['{"type":"text-delta","textDelta":"a"}'])).toEqual(['text-delta', 'finish']);
+    expect(
+      await run(['{"type":"text-delta","textDelta":"a"}', '{"type":"error","error":"boom"}']),
+    ).toEqual(['text-delta', 'error']);
+  });
+});

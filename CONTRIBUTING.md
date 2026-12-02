@@ -1,38 +1,51 @@
 # Contributing to CogniKit
 
-Welcome, and thank you for your interest in contributing to CogniKit! 🎉
+Thanks for helping out! CogniKit is the frontend half of AI chat for apps that bring their own backend. Whether you fix a typo, improve the docs or build a feature, this guide gets you from clone to merged PR.
 
-We're building the frontend platform for production-ready AI applications, and we're excited to have you aboard. Whether you're fixing a typo, adding documentation, proposing a new feature, or building an entire adapter for your favorite framework — every contribution matters.
+**New to the code?** Read the [Codebase Guide](./docs/codebase-guide.md) first: it maps every file, gives a reading order and traces a request end to end.
 
-## Code of Conduct
-
-Before diving in, please read our [Code of Conduct](./CODE_OF_CONDUCT.md). We're committed to providing a welcoming and safe environment for everyone.
+Please also read our [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 ---
 
 ## Prerequisites
 
-- **Node.js** 20+ (we recommend using [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm))
-- **pnpm** 9+ ([install instructions](https://pnpm.io/installation))
-- **Git** 2.30+
+| Tool | Version | Check |
+|---|---|---|
+| Node.js | 20+ | `node --version` |
+| pnpm | 9+ | `pnpm --version` |
+| Git | 2.30+ | `git --version` |
+
+CogniKit uses pnpm workspaces; npm and Yarn won't work. To get the pnpm version declared in `package.json`:
+
+```bash
+corepack enable
+corepack prepare pnpm@9 --activate
+```
+
+Recommended editor setup: VS Code with the Biome (`biomejs.biome`) and Vitest (`vitest.explorer`) extensions.
 
 ---
 
-## Development Environment Setup
+## Setup
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/cognikit-labs/cognikit.git
+# Fork on GitHub, then:
+git clone https://github.com/YOUR_USERNAME/cognikit.git
 cd cognikit
+git remote add upstream https://github.com/cognikit-labs/cognikit.git
 
-# 2. Install dependencies
-pnpm install
-
-# 3. Build all packages
+pnpm install   # also installs the Git hooks
 pnpm build
-
-# 4. Run the test suite to verify everything works
 pnpm test
+```
+
+Before starting new work, sync your fork:
+
+```bash
+git checkout main
+git pull upstream main
+git push origin main
 ```
 
 ---
@@ -40,257 +53,118 @@ pnpm test
 ## Useful Commands
 
 | Command | Description |
-| ------- | ----------- |
-| `pnpm dev` | Start development mode across all packages (watch mode + hot reload) |
-| `pnpm build` | Build all packages for production |
-| `pnpm test` | Run the full test suite |
-| `pnpm test -- --watch` | Run tests in watch mode |
-| `pnpm test -- --coverage` | Run tests with coverage report |
-| `pnpm lint` | Lint all packages with Biome |
+|---|---|
+| `pnpm build` | Build all packages (`tsc -b`) |
+| `pnpm dev` | Watch mode across packages |
+| `pnpm test` | Run all tests |
+| `pnpm --filter @cognikit/core test` | Run one package's tests |
+| `pnpm --filter @cognikit/core test:watch` | Watch mode for one package |
+| `cd packages/core && npx vitest run protocol` | Run test files matching a name |
+| `cd packages/core && npx vitest run --coverage` | Coverage report |
+| `pnpm typecheck` | Type-check all packages |
+| `pnpm lint` | Lint with Biome |
 | `pnpm format` | Format all files with Biome |
-| `pnpm typecheck` | Run TypeScript type checking across all packages |
-| `pnpm changeset` | Create a new changeset for your contribution |
-| `pnpm changeset version` | Consume changesets and bump versions (maintainers only) |
-| `pnpm clean` | Remove all build artifacts and node_modules |
+| `pnpm check` | Lint + format check of the whole repo |
+| `pnpm playground:dev` | Start the playground and the reference backend |
+| `pnpm --filter reference-backend test` | End-to-end tests over real HTTP |
+| `pnpm changeset` | Record a change for the next release |
+| `pnpm clean` | Remove build output and `node_modules` |
 
 ---
 
-## Commit Conventions
+## Making a Change
 
-We follow [Conventional Commits](https://www.conventionalcommits.org/) to keep our history clean and enable automatic changelog generation.
+### 1. Find or open an issue
 
-### Format
+Check [existing issues](https://github.com/cognikit-labs/cognikit/issues) first; for anything beyond a small fix, open one so a maintainer can comment before you write code. Comment on an issue before starting so nobody duplicates the work. Good starting points are labeled `good first issue` and `help wanted`.
 
+### 2. Create a branch
+
+Name it `<type>/<short-description>`, lowercase with hyphens, e.g. `fix/sse-crlf-split`, `feat/use-chat-stop`, `docs/protocol-examples`. Add the issue number if there is one: `fix/issue-42-stream-parsing`.
+
+### 3. Write code and tests
+
+- Follow the [API Guidelines](./API_GUIDELINES.md) and [Design Principles](./DESIGN_PRINCIPLES.md), and the conventions in [AGENTS.md](./AGENTS.md#conventions) (`.js` import extensions, named exports only, short comments that say what and why).
+- Changes to the request or response format must update [docs/protocol.md](./docs/protocol.md) — it's the contract backends rely on.
+- Add tests next to the code in `src/__tests__/`. For a bug fix, add a test that fails without the fix. New code should be well covered (core is at ~95%).
+- Make sure `pnpm typecheck`, `pnpm check` and `pnpm test` pass.
+
+### 4. Add a changeset
+
+Every change to a published package needs one:
+
+```bash
+pnpm changeset
 ```
-<type>[optional scope]: <description>
 
-[optional body]
+Pick the affected packages, the bump type, and write a summary for users — it goes into the changelog. Include a `### Breaking Changes` section if anything breaks. While packages are `0.x`, use `minor` for breaking changes and new features and `patch` for fixes.
 
-[optional footer(s)]
-```
+Skip the changeset for repo-level docs, CI changes, and changes to `apps/`.
 
-### Types
+### 5. Commit
 
-| Type | When to Use |
-| ---- | ----------- |
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <description>`.
+
+| Type | Use for |
+|---|---|
 | `feat` | A new feature |
 | `fix` | A bug fix |
-| `docs` | Documentation only changes |
-| `style` | Changes that don't affect the meaning of the code (formatting, etc.) |
-| `refactor` | A code change that neither fixes a bug nor adds a feature |
-| `perf` | A code change that improves performance |
-| `test` | Adding missing tests or correcting existing tests |
-| `chore` | Changes to the build process or auxiliary tools |
-| `ci` | Changes to CI configuration files and scripts |
+| `docs` | Documentation only |
+| `refactor` | Code change that neither fixes a bug nor adds a feature |
+| `perf` | Performance improvement |
+| `test` | Adding or fixing tests |
+| `chore` | Tooling, dependencies |
+| `ci` | CI configuration |
+| `style` | Formatting only |
 
-### Scope
-
-Use the package name as the scope (e.g., `core`, `react`, `vue`). For repo-wide changes, use `repo`.
-
-### Examples
+Scope is the package (`core`, `react`) or `repo` for repo-wide changes. Add `!` for breaking changes: `feat(core)!: …`.
 
 ```
-feat(core): add abort signal support to streaming pipeline
-fix(react): handle empty messages array in useChat
-docs(repo): update contributing guide with changeset instructions
-chore(core): bump TypeScript to 5.4
-test(react): add unit tests for useThread hook
+fix(core): split SSE lines that end in a bare CR
+feat(react): add stop() to useChat
+docs(repo): add FastAPI example to the protocol spec
 ```
 
----
+The Git hooks run automatically: Biome formats and lints staged files on commit, commitlint checks the message, and `pnpm test` runs before push.
 
-## Adding a Changeset
+### 6. Open a pull request
 
-We use [Changesets](https://github.com/changesets/changesets) to manage versioning and changelogs. **Every PR that changes packages must include a changeset.**
+Push your branch and open a PR against `main`, filling in the template. CI runs lint, then typecheck, tests, build, a changeset check and core's bundle-size limit. All must pass before review.
 
-```bash
-pnpm changeset
-```
-
-You'll be prompted to:
-
-1. **Select packages** — Choose which packages your change affects (use space to select, enter to confirm)
-2. **Choose bump type** — `major` (breaking), `minor` (new feature), or `patch` (bug fix)
-3. **Write a summary** — A clear description of the change (this appears in the changelog)
-
-This creates a `.md` file in the `.changeset/` directory. Commit it with your PR.
-
-### When to Skip a Changeset
-
-- Documentation-only changes to repo-level docs (README, CONTRIBUTING, etc.)
-- CI configuration changes
-- Changes to the playground or other demo apps under `apps/`
-
----
-
-## Pull Request Process
-
-Follow these steps to submit a contribution:
-
-### 1. Find or Create an Issue
-
-Before writing code, check if there's an [existing issue](https://github.com/cognikit-labs/cognikit/issues) for what you want to work on. If not, create one describing the problem or feature. This lets maintainers provide early feedback and prevents wasted effort.
-
-### 2. Create a Branch
-
-```bash
-git checkout -b feat/my-feature   # or fix/my-bug, docs/my-docs, etc.
-```
-
-Branch naming convention: `<type>/<short-description>`.
-
-### 3. Write Code and Tests
-
-- Follow our [API Guidelines](./API_GUIDELINES.md) and [Design Principles](./DESIGN_PRINCIPLES.md)
-- Write tests for new functionality (we target 80%+ coverage for new code)
-- Update or add documentation if your change affects public APIs
-- Ensure `pnpm typecheck`, `pnpm lint`, and `pnpm test` all pass
-
-### 4. Add a Changeset
-
-```bash
-pnpm changeset
-```
-
-Commit the generated file in `.changeset/`.
-
-### 5. Pass CI
-
-Push your branch and open a PR against `main`. Our CI pipeline will:
-
-- Run linting and formatting checks
-- Run the full typecheck
-- Run the test suite across all packages
-- Build all packages
-
-All checks must pass before review.
-
-### 6. Code Review
-
-A maintainer will review your PR. Expect constructive feedback — we want to help you ship great code! Address feedback by pushing additional commits to your branch. Prefer small, incremental commits over force-pushing.
-
-### 7. Merge
-
-Once approved, a maintainer will squash-merge your PR. Your changeset will be consumed in the next release cycle.
+A maintainer reviews the PR; address feedback with new commits. Once approved, it's squash-merged and the changeset ships with the next release.
 
 ---
 
 ## Adding a New Package
 
-Want to add a new framework adapter or utility package? Here's the process:
+Packages exist only when they have real code ([ADR 0008](./docs/adr/0008-bring-your-own-backend.md)) — open an issue first. Then mirror `packages/core`:
 
-### 1. Propose via Issue
+- `package.json` with `"type": "module"`, an `exports` map pointing at `dist/`, scripts `build: "pnpm clean && tsc -b tsconfig.build.json"`, `typecheck: "tsc --noEmit"`, `test: "vitest run"`, `lint: "biome check src"`, and `"files": ["dist", "README.md", "LICENSE"]` with `"prepack": "cp ../../LICENSE ./LICENSE"` (npm silently omits a missing `LICENSE` otherwise).
+- Two TypeScript configs, as in `packages/core`: `tsconfig.json` (extends `../../tsconfig.base.json`, `noEmit`, includes `src` **with** tests — used by the editor and `pnpm typecheck`) and `tsconfig.build.json` (extends it, excludes `src/__tests__`, emits to `dist/` — used by `pnpm build`). This way tests are type-checked in CI.
 
-Create an issue describing the package, its purpose, and why it belongs in the CogniKit monorepo. Get maintainer approval before writing code.
+Framework bindings are not separate packages: add them as a subpath of `@cognikit/core` (like `src/react/` → `@cognikit/core/react`), with the framework as an optional peer dependency.
+- `vitest.config.ts`, `src/index.ts`, `src/__tests__/`, and a `README.md`.
+- Framework packages list the framework as a `peerDependency`; workspace dependencies use `workspace:*`.
 
-### 2. Scaffold the Package
-
-```bash
-mkdir packages/my-package
-cd packages/my-package
-pnpm init
-```
-
-Use this `package.json` template:
-
-```json
-{
-  "name": "@cognikit/my-package",
-  "version": "0.0.0",
-  "description": "...",
-  "license": "MIT",
-  "type": "module",
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs",
-      "types": "./dist/index.d.ts"
-    }
-  },
-  "files": ["dist", "README.md", "LICENSE"],
-  "scripts": {
-    "prepack": "cp ../../LICENSE ./LICENSE",
-    "build": "tsup",
-    "dev": "tsup --watch",
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit"
-  },
-  "peerDependencies": {
-    "@cognikit/core": "workspace:*"
-  }
-}
-```
-
-If your package's `files` array declares `"LICENSE"` (recommended — see the `prepack` script above), you don't need to add a `LICENSE` file to the package directory yourself: `prepack` copies the repo root's `LICENSE` into place automatically before `npm pack`/`npm publish`. Without it, npm silently omits the missing file from the tarball rather than erroring — `@cognikit/core` shipped without a `LICENSE` for this exact reason until it was caught via `npm pack` and fixed.
-
-### 3. Add Configuration
-
-Add a `tsconfig.json` extending `../../tsconfig.base.json` and a `tsup.config.ts` for the build.
-
-### 4. Register with the Monorepo
-
-- Add the package to `pnpm-workspace.yaml` (if not auto-detected)
-- Add a workspace reference in the root `package.json` scripts if needed
-- Register the package in `turbo.json` pipeline
-
-### 5. Submit a PR
-
-Include the full package scaffold, configuration, and at minimum a working proof-of-concept with tests.
+`pnpm-workspace.yaml` and `vitest.workspace.ts` pick up `packages/*` automatically.
 
 ---
 
-## Project Structure
+## Troubleshooting
 
-```
-cognikit/
-├── .changeset/              # Changesets for versioning
-├── .github/
-│   ├── workflows/           # CI/CD pipelines
-│   └── ISSUE_TEMPLATE/      # Issue templates
-├── apps/
-│   └── playground/           # Interactive demo app
-├── docs/
-│   └── api/                 # API reference documentation
-├── packages/
-│   ├── core/                # @cognikit/core — Framework-agnostic runtime
-│   │   ├── src/
-│   │   │   ├── types/       # Message, ToolCall, Stream types
-│   │   │   ├── protocol/    # SSE/WS streaming protocol
-│   │   │   ├── utils/       # Parsers, formatters, helpers
-│   │   │   └── state/       # XState state machines
-│   │   └── test/
-│   └── react/               # @cognikit/react — React hooks & components
-│       ├── src/
-│       │   ├── hooks/       # useChat, useThread, useToolCall, useArtifact, useVoice
-│       │   ├── components/  # ChatMessages, ChatInput, ArtifactCard, etc.
-│       │   ├── contexts/    # ChatContext, ThreadContext
-│       │   └── devtools/    # Inspector, trace viewer
-│       └── test/
-├── biome.json               # Biome (linter + formatter) config
-├── commitlint.config.js     # Commit message linting
-├── package.json             # Root workspace config
-├── pnpm-workspace.yaml      # pnpm workspace definition
-├── tsconfig.base.json       # Shared TypeScript config
-├── turbo.json               # Turborepo pipeline config
-└── vitest.workspace.ts      # Vitest workspace config
-```
+**`pnpm install` fails.** Check Node 20+ and pnpm 9+, enable Corepack (above), then `pnpm store prune && rm -rf node_modules && pnpm install`.
+
+**TypeScript errors unrelated to your change.** Rebuild everything: `pnpm turbo build --force`.
+
+**Tests pass in CI but fail locally (or the reverse).** `pnpm clean && pnpm install && pnpm test`, and compare Node and pnpm versions.
+
+**Merge conflicts.** Sync `main`, then `git rebase main` on your branch. For `pnpm-lock.yaml`, take `main`'s version and regenerate: `git checkout main -- pnpm-lock.yaml && pnpm install`. Push with `git push --force-with-lease`.
 
 ---
 
-## Where to Get Help
+## Getting Help
 
-- 📖 **Documentation**: Start with the [README](./README.md) and [Design Principles](./DESIGN_PRINCIPLES.md)
-- 💬 **GitHub Discussions**: [Ask questions](https://github.com/cognikit-labs/cognikit/discussions) on our forum
-- 🐛 **Issues**: [Browse existing issues](https://github.com/cognikit-labs/cognikit/issues) or open a new one
+- [GitHub Discussions](https://github.com/cognikit-labs/cognikit/discussions) for questions
+- [Issues](https://github.com/cognikit-labs/cognikit/issues) for bugs and feature requests
 
-When asking for help, please provide:
-
-- **What you're trying to do**
-- **What you've already tried**
-- **Relevant code snippets** (minimal reproduction)
-- **Your environment** (Node version, pnpm version, OS)
-
-Happy coding! 🚀
+When asking, include what you're trying to do, what you tried, a minimal code example, and your Node/pnpm/OS versions.

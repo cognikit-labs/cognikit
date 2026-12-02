@@ -1,10 +1,12 @@
 # ADR 0003: Package Boundaries and Dependency Topology
 
-- **Status:** Accepted (amended 2026-07-23 and 2026-07-24 — see notes below)
+- **Status:** Superseded by [ADR 0008](./0008-bring-your-own-backend.md) (2026-12-01)
 - **Date:** 2025-07-16
 - **Deciders:** Engineering Team
 - **Supersedes:** None
-- **Superseded by:** None
+- **Superseded by:** [ADR 0008](./0008-bring-your-own-backend.md)
+
+> **Superseded (2026-12-01):** CogniKit now focuses on apps that bring their own backend. Only `@cognikit/core` and `@cognikit/react` exist; `@cognikit/agents` is dropped and other packages are created only when they have code. This ADR is kept as a record of the earlier plan.
 
 > **2026-07-23 amendment:** the original version of this ADR proposed an intermediate `@cognikit/runtime` layer and three feature packages named `@cognikit/chat`, `@cognikit/completion`, and `@cognikit/thread` sitting on top of it. That specific topology was never implemented. What actually shipped at the time was a flatter structure — feature and framework packages depending directly on `@cognikit/core` (and on `@cognikit/react` where they're UI-bound) — with the package set evolved to match `ROADMAP.md`'s phases (`tools`, `agents`, `artifacts`, `voice`, `markdown`, `citations`, `devtools`, `analytics`, `observability`, `streaming`, `utils`, `shared`) rather than the original `chat`/`completion`/`thread` split. That revision documented the topology as it stood on 2026-07-23. It did not hold for long — see the amendment immediately below.
 >

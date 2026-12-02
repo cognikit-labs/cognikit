@@ -17,7 +17,7 @@ export {
 } from './retry.js';
 
 export type { StreamPipelineOptions, RunChatOptions } from './pipeline.js';
-export { streamChat, runChat } from './pipeline.js';
+export { streamChat, runChat, DEFAULT_TIMEOUT } from './pipeline.js';
 
 export type { StreamMiddleware, RequestContext, RequestTransform } from '../middleware.js';
 export {

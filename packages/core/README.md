@@ -6,6 +6,12 @@
 npm install @cognikit/core
 ```
 
+React apps get the `useChat` hook from the same package — see [React](#react):
+
+```ts
+import { useChat } from '@cognikit/core/react';
+```
+
 ---
 
 ## Features
@@ -19,7 +25,8 @@ npm install @cognikit/core
 - **Multi-turn state** - XState `chatMachine` keeps the conversation for UI bindings
 - **Non-streaming mode** - `stream: false` for a plain JSON reply, decoded into the same chunks
 - **Middleware and dedup** - hook into requests, chunks and errors; share identical in-flight requests
-- **No UI dependencies** - browsers, Node.js, Deno, Cloudflare Workers
+- **React hook** - `useChat` from `@cognikit/core/react`: messages, status, stop, retry, tool calls (React 18 and 19)
+- **No UI dependencies in the main entry** - browsers, Node.js, Deno, Cloudflare Workers; React is only loaded by `@cognikit/core/react`
 
 ---
 
@@ -197,6 +204,26 @@ runChat({
 });
 ```
 
+### Timeouts, Cancelling and Connection Options
+
+```ts
+const controller = new AbortController();
+
+runChat({
+  api: 'https://api.example.com/chat',
+  messages,
+  abortSignal: controller.signal, // or use the returned abort()
+  timeout: 30_000,                // longest silence from the backend; default 60_000, 0 = none
+  credentials: 'include',         // send cookies to a backend on another origin
+  fetch: myFetch,                 // custom fetch (SSR, auth wrappers, tests)
+});
+```
+
+- **Timeout** counts silence, not total time: waiting for the response and every gap between bytes. A backend can send `: keep-alive` comments during long pauses (e.g. a slow tool). If it fires before any output, the request is retried; after output, the stream ends with `STREAM_INTERRUPTED`.
+- **Cancelling** — `abort()` or the signal — closes the connection immediately, including during a retry wait, and ends the stream with an `error` chunk, `code: 'ABORTED'`.
+
+Error codes you'll see in `error` chunks: `STREAM_ERROR` (request failed after retries), `TIMEOUT` (backend silent, retries exhausted), `STREAM_INTERRUPTED` (failed after output), `ABORTED`, `PARSE_ERROR` / `INVALID_CHUNK` (backend broke the protocol), plus any code your backend sends.
+
 ### Generation Parameters
 
 ```ts
@@ -270,6 +297,94 @@ While streaming, `context.toolCalls` holds tool calls with their arguments assem
 
 ---
 
+## React
+
+`useChat` lives at `@cognikit/core/react` — same package, no second install. React (18 or 19) is an optional peer dependency: only this subpath imports it, so non-React users of `@cognikit/core` never load it.
+
+```tsx
+import { useChat } from '@cognikit/core/react';
+
+function Chat() {
+  const { messages, status, error, send, stop, retry } = useChat({ api: '/api/chat' });
+  const busy = status === 'connecting' || status === 'streaming';
+
+  return (
+    <>
+      {messages.map((m) => (
+        <p key={m.id}>
+          <b>{m.role}:</b> {typeof m.content === 'string' ? m.content : ''}
+        </p>
+      ))}
+      {error && <p>Error: {error} <button onClick={retry}>Retry</button></p>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const input = e.currentTarget.elements.namedItem('text') as HTMLInputElement;
+          send(input.value);
+          input.value = '';
+        }}
+      >
+        <input name="text" />
+        {busy ? <button type="button" onClick={stop}>Stop</button> : <button>Send</button>}
+      </form>
+    </>
+  );
+}
+```
+
+### What `useChat` returns
+
+| Field | Description |
+|---|---|
+| `messages` | The conversation. While a reply streams (and after it fails or is stopped) it includes that reply, with a stable `id`. |
+| `status` | `'idle'`, `'connecting'`, `'streaming'`, `'done'`, `'error'` or `'aborted'` |
+| `error` | The error message when `status` is `'error'`, else `null` |
+| `usage` | Token usage of the last reply, if the backend sent it |
+| `pendingToolCalls` | Tool calls of the last reply still waiting for `addToolResult` |
+| `send(content)` | Add a user message (text or `ContentPart[]`) and stream the reply. Ignored while busy. |
+| `stop()` | Abort the request; the partial reply stays visible |
+| `retry()` | Re-send the last request — after an error or stop, or to regenerate a finished reply |
+| `addToolResult(toolCallId, result)` | Answer a pending tool call; the chat continues once all calls are answered |
+| `setMessages(messages)` | Replace the conversation (load saved history, edit) |
+| `reset()` | Clear the conversation |
+
+### Options
+
+All `streamChat()` options work (`api`, `headers`, `credentials`, `timeout`, `retry`, `middleware`, `fetch`, `model`, `tools`, …), plus:
+
+| Option | Description |
+|---|---|
+| `initialMessages` | Conversation to start with |
+| `onToolCall({ toolCall })` | Run a tool in the browser. Return the result to answer automatically, or `undefined` to leave it for `addToolResult` (e.g. to ask the user first). A thrown error is sent back as the tool's error. |
+| `maxSteps` | How many times one `send` may continue automatically after tool calls (default 5) |
+| `onFinish(message)` | Each completed assistant reply |
+| `onError(error)` | A failed request (not a stop); `error.code` holds the chunk's error code |
+
+Options may change between renders — each request uses the latest. A request still running when the component unmounts is aborted. The hook works with server-side rendering (it renders its initial state).
+
+### Tool calls
+
+```tsx
+const chat = useChat({
+  api: '/api/chat',
+  onToolCall: async ({ toolCall }) => {
+    if (toolCall.function.name === 'get_location') return await getBrowserLocation();
+    return undefined; // other tools wait for the user
+  },
+});
+
+// Ask the user before running the rest:
+chat.pendingToolCalls.map((call) => (
+  <button key={call.id} onClick={() => chat.addToolResult(call.id, runTool(call))}>
+    Allow {call.function.name}
+  </button>
+));
+```
+
+When the backend finishes a reply with tool calls, `useChat` sends their results back as one `tool` message and streams the next reply.
+
+---
+
 ## Connecting Your Own Backend
 
 The full contract is in the [protocol spec](../../docs/protocol.md), with copy-paste backends for Web-standard JS (Next.js, Hono, Bun, Workers), Express and FastAPI. In short:
@@ -318,6 +433,7 @@ decodeResponse({ message: { content: 'Hi' } });
 |--------|-------------|
 | `runChat(options)` | Push-based streaming: onChunk/onFinish/onError callbacks, returns `{ abort, done }` |
 | `streamChat(options)` | Pull-based streaming: `for await...of` async iterable, no callbacks |
+| `DEFAULT_TIMEOUT` | Default `timeout` (60000 ms of backend silence) |
 | `parseSSEStream(stream)` | Parse `ReadableStream<Uint8Array>` into `SSEEvent` objects |
 | `readStreamChunks(stream)` | Parse + decode a stream into typed `StreamChunk` objects |
 | `collectStreamChunks(stream)` | Collect entire stream into `StreamChunk[]` |
@@ -354,6 +470,13 @@ decodeResponse({ message: { content: 'Hi' } });
 |--------|-------------|
 | `chatMachine` | XState v5 machine: idle → connecting → streaming → done/error/aborted |
 
+### React (`@cognikit/core/react`)
+
+| Export | Description |
+|--------|-------------|
+| `useChat(options)` | Chat state and actions for a React component (see [React](#react)) |
+| `UseChatOptions`, `UseChatHelpers`, `ChatSnapshot`, `ChatStatus` | Its types |
+
 ---
 
 ## Known Limitations
@@ -367,6 +490,7 @@ decodeResponse({ message: { content: 'Hi' } });
 - **Runtime**: ES2022+ (Node.js >= 18, modern browsers, Deno, Cloudflare Workers)
 - **TypeScript**: 5.0+
 - **Dependencies**: `xstate` (^5.19.0)
+- **React** (only for `@cognikit/core/react`): 18 or 19, optional peer dependency
 
 ---
 

@@ -53,11 +53,12 @@ Paths from step 2 on are under `packages/core/src/`.
 | 3 | `index.ts` | The public API, grouped by area | 2 min |
 | 4 | `stream/pipeline.ts` | The hub: request building, fetch, retry loop, `runChat` | 15 min |
 | 5 | `stream/sse-parser.ts` | Bytes → SSE events: split packets, UTF-8, abort and cleanup | 10 min |
-| 6 | `stream/chunk-decoder.ts`, `stream/protocol.ts` | SSE events → validated `StreamChunk`s; what happens to off-spec data | 10 min |
+| 6 | `stream/transport.ts`, `stream/chunk-decoder.ts`, `stream/protocol.ts` | The HTTP transport; SSE events → validated `StreamChunk`s; what happens to off-spec data | 10 min |
 | 7 | `stream/accumulate.ts` | How chunks become a reply: tool-call arguments, reasoning blocks, usage | 5 min |
 | 8 | `state/chat-machine.ts` | Multi-turn state for UI bindings | 5 min |
 | 9 | `react/chat-store.ts`, `react/use-chat.ts` | `useChat`: all logic in the React-free store; the hook only subscribes React to it | 10 min |
-| 10 | `stream/retry.ts`, `middleware.ts`, `dedup.ts`, `content.ts`, `id.ts` | Add-ons: retry policy, hooks, request sharing, helpers | As needed |
+| 10 | `stream/websocket.ts` | The WebSocket transport: shared socket, `requestId` routing, cancel, close handling | As needed |
+| 11 | `stream/retry.ts`, `middleware.ts`, `dedup.ts`, `content.ts`, `id.ts` | Add-ons: retry policy, hooks, request sharing, helpers | As needed |
 
 ## One request, traced
 
@@ -65,13 +66,12 @@ Paths from step 2 on are under `packages/core/src/`.
 
 1. If `options.dedupCache` is set, `dedupCache.deduplicate(...)` (`dedup.ts`) lets identical concurrent requests share one stream.
 2. `streamCore` runs the **retry loop**. For each attempt it runs `executeRequest`, passes every chunk through `applyChunkMiddleware` (`middleware.ts`) and yields it. On failure: if the caller aborted, emit `ABORTED`; otherwise retry with `calculateBackoff` (`stream/retry.ts`) — waiting with an abortable `sleep` — **only if no output was yielded yet**, else emit `STREAM_INTERRUPTED`. If the stream ends without a `finish` (and without an error), it adds one.
-3. `executeRequest` does one HTTP round trip, with its own `AbortController` combining the caller's signal and the silence `timeout` (reset on every network read, paused while the consumer handles a chunk):
+3. `executeRequest` runs one attempt, with its own `AbortController` combining the caller's signal and the silence `timeout` (reset whenever the transport reports activity, paused while the consumer handles a chunk):
    - `buildRequestBody` + `serializeMessage` → the protocol's camelCase JSON body; `buildHeaders` → `Content-Type`/`Accept`
    - `applyRequestMiddleware` → e.g. `authMiddleware` adds `Authorization`
-   - `options.fetch ?? fetch`, then `validateResponse` → non-2xx becomes an error (4xx not retryable; 429/5xx retryable, with `Retry-After`)
-   - `stream: false` → `decodeResponse` (`stream/protocol.ts`) turns the JSON body into chunks
-   - otherwise → `readStreamChunks` (`stream/chunk-decoder.ts`)
-4. `readStreamChunks` → `parseSSEStream` (`stream/sse-parser.ts`) yields `SSEEvent`s → `decodeChunk` → `decodeChunkPayload` (`stream/protocol.ts`) validates each one into `StreamChunk`s.
+   - `resolveTransport` → `options.transport`, else `webSocketTransport` for `ws(s)://` URLs, else `httpTransport` — then yields what `transport.send()` yields
+4. **HTTP** (`stream/transport.ts`): `options.fetch ?? fetch`, then `validateResponse` → non-2xx becomes an error (4xx not retryable; 429/5xx retryable, with `Retry-After`). `stream: false` → `decodeResponse` (`stream/protocol.ts`); otherwise `readStreamChunks` (`stream/chunk-decoder.ts`) → `parseSSEStream` (`stream/sse-parser.ts`) yields `SSEEvent`s → `decodeChunk` → `decodeChunkPayload` (`stream/protocol.ts`) validates each one into `StreamChunk`s.
+5. **WebSocket** (`stream/websocket.ts`): one `Connection` per URL, shared by requests. `send` registers the request under a `requestId`, sends the request frame (queued until the socket opens), and yields chunks as frames arrive — each parsed and validated with `decodeChunkPayload`, routed by `requestId`. A `finish` (without `index`), `error` or `done` frame ends the request; stop sends `cancel`; a close fails every open request (retryable unless the close code says otherwise).
 
 `runChat(options)` iterates `streamChat` and folds the chunks into a `ChatResponse` using `accumulateToolCall`, `accumulateReasoning`, `usageFromChunk` and `finalizeToolCalls` (`stream/accumulate.ts`). `chatMachine` (`state/chat-machine.ts`) uses the same helpers when it receives `CHUNK` events.
 
@@ -89,6 +89,8 @@ Unit tests live in `packages/core/src/__tests__/`, one file per module. End-to-e
 | `sse-parser.test.ts` | SSE parsing, abort, listener and connection cleanup |
 | `chunk-decoder.test.ts` | `readStreamChunks` over realistic and broken streams |
 | `pipeline.test.ts` | Request body, headers, retries, abort, timeouts, custom `fetch`, non-streaming, reply assembly |
+| `websocket.test.ts` | WebSocket transport against a fake socket: routing, concurrency, cancel, close codes, retries, timeout, `encode`/`decode` |
+| `apps/reference-backend/…/websocket.e2e.test.ts` | The same scenarios over a real WebSocket (Node 22+), including `useChat`'s logic |
 | `accumulate.test.ts` | Tool-call, reasoning and usage folding |
 | `state-machine.test.ts` | `chatMachine`, including multi-turn and tool calls |
 | `react/chat-store.test.ts` | `useChat`'s logic: streaming, stop, errors, retry, tool round trips, `maxSteps`, history |
@@ -128,6 +130,8 @@ pnpm playground:dev                                   # try it by hand at http:/
 **Change the request body** — `buildRequestBody`/`serializeMessage` in `stream/pipeline.ts`, then `docs/protocol.md`. Backends depend on this shape: it's a breaking change unless you only add optional fields.
 
 **Change retry behavior** — policy in `stream/retry.ts` (`isRetryableError`, `calculateBackoff`); the loop and the "no retry after output" rule in `streamCore` (`stream/pipeline.ts`).
+
+**Add a transport** — implement `Transport` (`stream/transport.ts`): `send(request)` yields chunks and calls `request.onActivity()` whenever data arrives; throw to fail the attempt (`retryable: false` for errors a retry can't fix). Retry, timeout, stop and middleware come from the pipeline. `stream/websocket.ts` is the worked example.
 
 **Change validation rules** — `stream/protocol.ts`; keep `docs/protocol.md` ("Chunk types" and "Rules") in sync.
 

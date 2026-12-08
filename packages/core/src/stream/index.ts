@@ -17,6 +17,14 @@ export {
 } from './retry.js';
 
 export type { StreamPipelineOptions, RunChatOptions } from './pipeline.js';
+export type { Transport, TransportRequest } from './transport.js';
+export { httpTransport } from './transport.js';
+export type {
+  WebSocketTransportOptions,
+  WebSocketConstructor,
+  WebSocketLike,
+} from './websocket.js';
+export { webSocketTransport } from './websocket.js';
 export { streamChat, runChat, DEFAULT_TIMEOUT } from './pipeline.js';
 
 export type { StreamMiddleware, RequestContext, RequestTransform } from '../middleware.js';

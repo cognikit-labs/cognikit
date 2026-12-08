@@ -3,12 +3,19 @@
  * no dependencies beyond Node's `http` module. It doesn't call a model: each
  * scenario scripts a reply so every client behavior can be exercised.
  *
- * Pick a scenario with `?scenario=<name>` or an `x-scenario` header on
- * `POST /api/chat`. See SCENARIOS below.
+ * Two transports, same scenarios:
+ * - HTTP: `POST /api/chat`, answered with SSE (or JSON for `stream: false`).
+ * - WebSocket: connect to `/api/chat`, send `{"type":"request","requestId",…}`
+ *   frames, get chunk frames tagged with `requestId`.
+ *
+ * Pick a scenario with `?scenario=<name>` on the URL (for WebSocket, on the
+ * URL you connect to), or an `x-scenario` header on HTTP. See SCENARIOS below.
  */
 
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
+import { type WebSocketConnection, acceptWebSocket } from './websocket.js';
 
 export const SCENARIOS = [
   'echo',
@@ -33,14 +40,19 @@ export interface ServerOptions {
 /** Counters tests use to check what the server saw. */
 export interface ServerStats {
   requests: number;
-  /** Streams the client closed before the server finished. */
+  /** Streams the client closed (or cancelled) before the server finished. */
   disconnects: number;
+  /** WebSocket connections opened. */
+  connections: number;
   /** The last request body received. */
   lastBody: unknown;
 }
 
 export interface RunningServer {
+  /** `http://…/api/chat` */
   url: string;
+  /** `ws://…/api/chat` */
+  wsUrl: string;
   stats: ServerStats;
   close: () => Promise<void>;
 }
@@ -86,8 +98,17 @@ function setCors(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('Vary', 'Origin');
 }
 
+/** Where a scenario writes its reply: an SSE response or one request on a WebSocket. */
+interface Stream {
+  readonly closed: boolean;
+  send(chunk: Chunk): void;
+  /** A keep-alive; WebSocket replies skip it. */
+  comment(text: string): void;
+  end(): void;
+}
+
 /** Opens an SSE response and returns helpers to write protocol chunks. */
-function openStream(res: ServerResponse, onDisconnect: () => void) {
+function openStream(res: ServerResponse, onDisconnect: () => void): Stream {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache',
@@ -116,7 +137,88 @@ function openStream(res: ServerResponse, onDisconnect: () => void) {
   };
 }
 
-type Stream = ReturnType<typeof openStream>;
+/** Runs WebSocket requests: one `Stream` per `requestId`, ended by a `done` frame. */
+function serveWebSocket(
+  ws: WebSocketConnection,
+  scenario: Scenario,
+  stats: ServerStats,
+  delayMs: number,
+  isFlakyFailure: () => boolean,
+): void {
+  const running = new Map<string, { cancelled: boolean }>();
+  const reply = (frame: Record<string, unknown>) => ws.send(JSON.stringify(frame));
+
+  ws.onClose = () => {
+    for (const request of running.values()) {
+      if (!request.cancelled) stats.disconnects++;
+    }
+    running.clear();
+  };
+
+  ws.onMessage = (text) => {
+    let frame: Record<string, unknown>;
+    try {
+      frame = JSON.parse(text);
+    } catch {
+      reply({ type: 'error', error: 'Bad request: invalid JSON', code: 'BAD_REQUEST' });
+      return;
+    }
+    const requestId = typeof frame.requestId === 'string' ? frame.requestId : undefined;
+    if (!requestId) return;
+
+    if (frame.type === 'cancel') {
+      const request = running.get(requestId);
+      if (request && !request.cancelled) {
+        request.cancelled = true;
+        stats.disconnects++;
+      }
+      return;
+    }
+    if (frame.type !== 'request') return;
+
+    const { type: _type, requestId: _id, ...body } = frame;
+    if (!Array.isArray(body.messages)) {
+      reply({ requestId, type: 'error', error: 'Bad request: "messages" must be an array' });
+      return;
+    }
+    stats.requests++;
+    stats.lastBody = body;
+
+    // Every other `flaky` request drops the connection ("try again later"), so the client's retry succeeds.
+    if (scenario === 'flaky' && isFlakyFailure()) {
+      ws.close(1013, 'Busy, try again');
+      return;
+    }
+
+    const request = { cancelled: false };
+    running.set(requestId, request);
+    const isClosed = () => request.cancelled || !ws.open;
+    const stream: Stream = {
+      get closed() {
+        return isClosed();
+      },
+      send(chunk) {
+        if (!isClosed()) reply({ ...chunk, requestId });
+      },
+      comment() {},
+      end() {
+        if (!isClosed()) reply({ type: 'done', requestId });
+        running.delete(requestId);
+      },
+    };
+    runScenario(scenario, body as unknown as ChatRequest, stream, delayMs)
+      .catch((err) =>
+        stream.send({ type: 'error', error: `Internal error: ${(err as Error).message}` }),
+      )
+      .finally(() => stream.end());
+  };
+}
+
+function pickScenario(requested: unknown): Scenario {
+  return (SCENARIOS as readonly string[]).includes(String(requested))
+    ? (requested as Scenario)
+    : 'echo';
+}
 
 /** Send text word by word, stopping early if the client disconnects. */
 async function streamText(stream: Stream, text: string, delayMs: number): Promise<void> {
@@ -235,8 +337,9 @@ async function runScenario(
 /** Start the server. Resolves once it is listening. */
 export function startServer(options: ServerOptions = {}): Promise<RunningServer> {
   const delayMs = options.delayMs ?? 30;
-  const stats: ServerStats = { requests: 0, disconnects: 0, lastBody: undefined };
+  const stats: ServerStats = { requests: 0, disconnects: 0, connections: 0, lastBody: undefined };
   let flakyCount = 0;
+  const isFlakyFailure = () => flakyCount++ % 2 === 0;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     setCors(req, res);
@@ -264,13 +367,12 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
     stats.requests++;
     stats.lastBody = body;
 
-    const requested = url.searchParams.get('scenario') ?? req.headers['x-scenario'] ?? 'echo';
-    const scenario = (SCENARIOS as readonly string[]).includes(String(requested))
-      ? (requested as Scenario)
-      : 'echo';
+    const scenario = pickScenario(
+      url.searchParams.get('scenario') ?? req.headers['x-scenario'] ?? 'echo',
+    );
 
     // Every other `flaky` request fails with 503, so the client's retry succeeds.
-    if (scenario === 'flaky' && flakyCount++ % 2 === 0) {
+    if (scenario === 'flaky' && isFlakyFailure()) {
       res
         .writeHead(503, { 'Content-Type': 'text/plain', 'Retry-After': '0' })
         .end('Busy, try again');
@@ -301,14 +403,33 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
     });
   });
 
+  // Upgraded sockets aren't closed by `closeAllConnections`, so track them.
+  const upgraded = new Set<Duplex>();
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname !== '/api/chat') {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+      return;
+    }
+    const ws = acceptWebSocket(req, socket);
+    if (!ws) return;
+    stats.connections++;
+    upgraded.add(socket);
+    socket.on('close', () => upgraded.delete(socket));
+    const scenario = pickScenario(url.searchParams.get('scenario') ?? 'echo');
+    serveWebSocket(ws, scenario, stats, delayMs, isFlakyFailure);
+  });
+
   return new Promise((resolve) => {
     server.listen(options.port ?? 0, '127.0.0.1', () => {
       const { port } = server.address() as AddressInfo;
       resolve({
         url: `http://127.0.0.1:${port}/api/chat`,
+        wsUrl: `ws://127.0.0.1:${port}/api/chat`,
         stats,
         close: () =>
           new Promise<void>((done) => {
+            for (const socket of upgraded) socket.destroy();
             server.closeAllConnections();
             server.close(() => done());
           }),

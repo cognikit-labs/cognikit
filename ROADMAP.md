@@ -40,6 +40,7 @@ This roadmap is deliberately short. Each phase ends with something people can us
 | 5 | End-to-end tests against the reference backend over real HTTP (core and `useChat`'s logic) | ✅ |
 | 6 | DOM tests of `useChat` re-rendering (jsdom + Testing Library) | 📋 |
 | 7 | Publish `@cognikit/core` with `@cognikit/core/react` | 📋 |
+| 8 | WebSocket transport: the same protocol over `ws(s)://` for backends that already use sockets, plus `encode`/`decode` to adapt existing socket APIs | ✅ |
 
 ---
 

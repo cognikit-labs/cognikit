@@ -8,7 +8,7 @@ const SCENARIOS = [
   { id: 'tools', hint: 'Calls get_weather, then answers with the result' },
   { id: 'reasoning', hint: 'Reasoning first, then the answer' },
   { id: 'slow', hint: 'Ten seconds of output - try Stop' },
-  { id: 'flaky', hint: 'First request fails with 503; the retry succeeds' },
+  { id: 'flaky', hint: 'First request fails (503, or a dropped socket); the retry succeeds' },
   { id: 'keepalive', hint: 'Long pause with keep-alive comments' },
   { id: 'stall', hint: 'Goes silent; the timeout ends it' },
   { id: 'error', hint: 'Backend sends an error mid-reply' },
@@ -16,6 +16,14 @@ const SCENARIOS = [
 ] as const;
 
 const TIMEOUT_MS = 3000;
+
+/** The backend URL for a transport. A ws(s):// URL makes useChat use a WebSocket. */
+function apiUrl(transport: 'http' | 'ws', scenario: string): string {
+  const path = `/api/chat?scenario=${scenario}`;
+  if (transport === 'http') return path;
+  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${window.location.host}${path}`;
+}
 
 /** The pretend browser-side tool. */
 function getWeather(call: ToolCall) {
@@ -25,6 +33,7 @@ function getWeather(call: ToolCall) {
 
 export function App() {
   const [scenario, setScenario] = useState<string>('echo');
+  const [transport, setTransport] = useState<'http' | 'ws'>('http');
   const [autoTools, setAutoTools] = useState(true);
   const [input, setInput] = useState('');
   const [log, setLog] = useState<string[]>([]);
@@ -38,7 +47,7 @@ export function App() {
   };
 
   const chat = useChat({
-    api: `/api/chat?scenario=${scenario}`,
+    api: apiUrl(transport, scenario),
     timeout: TIMEOUT_MS,
     middleware: [logChunks],
     onToolCall: ({ toolCall }) => (autoTools ? getWeather(toolCall) : undefined),
@@ -80,6 +89,17 @@ export function App() {
                     {s.id} - {s.hint}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label>
+              Transport{' '}
+              <select
+                value={transport}
+                onChange={(e) => setTransport(e.target.value as 'http' | 'ws')}
+                disabled={busy}
+              >
+                <option value="http">HTTP + SSE</option>
+                <option value="ws">WebSocket</option>
               </select>
             </label>
             <label>

@@ -385,6 +385,31 @@ When the backend finishes a reply with tool calls, `useChat` sends their results
 
 ---
 
+### WebSocket
+
+If your backend already speaks WebSocket, point `api` at a `ws://` or `wss://` URL. Everything else — `useChat`, retries, timeouts, stop, tool calls — works the same:
+
+```ts
+useChat({ api: 'wss://api.example.com/chat' });
+```
+
+Requests share one socket per URL and are matched to replies by `requestId`; stop sends a `cancel` frame. The message format is in the [protocol spec](../../docs/protocol.md#5-websocket). To configure the socket, or to adapt a socket API with its own message shapes, pass a transport — create it once so requests share the connection:
+
+```ts
+import { webSocketTransport } from '@cognikit/core';
+
+const transport = webSocketTransport({
+  url: () => `wss://api.example.com/chat?token=${getToken()}`, // browsers can't send headers on a WebSocket
+  encode: ({ requestId, body }) => JSON.stringify({ action: 'ask', id: requestId, history: body.messages }),
+  decode: (message) => toCogniKitChunks(message),               // your messages → StreamChunk[]
+  idleTimeout: 30_000,                                          // close after 30 s with nothing in flight
+});
+
+useChat({ api: 'wss://api.example.com/chat', transport });
+```
+
+The default transport is HTTP with SSE (`httpTransport`); `transport` also accepts your own implementation of the `Transport` interface. On Node 18–20, which have no global `WebSocket`, pass one: `webSocketTransport({ WebSocket })` from the `ws` package. HTTP-only options (`headers`, `credentials`, `fetch`, `stream: false`) don't apply to WebSockets.
+
 ## Connecting Your Own Backend
 
 The full contract is in the [protocol spec](../../docs/protocol.md), with copy-paste backends for Web-standard JS (Next.js, Hono, Bun, Workers), Express and FastAPI. In short:
@@ -393,6 +418,7 @@ The full contract is in the [protocol spec](../../docs/protocol.md), with copy-p
 - **Streaming response:** `Content-Type: text/event-stream`; each event is `data: <StreamChunk as JSON>`. End with a `finish` chunk.
 - **Non-streaming response:** `{ "message": { "content", "toolCalls?", "reasoning?" }, "finishReason?", "usage?" }`.
 - **Errors:** an HTTP status before streaming (4xx is not retried; 429/5xx are), or an `error` chunk mid-stream.
+- **WebSocket instead of HTTP:** the same JSON, one message per frame, tagged with `requestId` — see [WebSocket](#websocket).
 
 ### Lower-level APIs
 
@@ -440,6 +466,15 @@ decodeResponse({ message: { content: 'Hi' } });
 | `decodeChunk(event)` | Decode one SSE event into chunks (validates the protocol) |
 | `decodeResponse(body)` | Decode a non-streaming JSON body into chunks |
 
+### Transports
+
+| Export | Description |
+|--------|-------------|
+| `webSocketTransport(options?)` | WebSocket transport: shared socket, `requestId` matching, `cancel` on stop; `url`, `protocols`, `WebSocket`, `encode`, `decode`, `idleTimeout` |
+| `httpTransport(fetch?)` | The default transport: POST + SSE, or one JSON body for `stream: false` |
+| `Transport`, `TransportRequest` | Interface for a custom transport (`send(request)` yields chunks) |
+| `WebSocketTransportOptions`, `WebSocketConstructor`, `WebSocketLike` | WebSocket transport types |
+
 ### Middleware
 
 | Export | Description |
@@ -483,6 +518,7 @@ decodeResponse({ message: { content: 'Hi' } });
 
 - **A stream that drops after output has arrived is not resumed.** Retries only cover failures before any text or tool-call chunk was delivered; afterwards the stream ends with an `error` chunk, `code: 'STREAM_INTERRUPTED'`. Show the partial reply and let the user retry.
 - **`runChat()` and `chatMachine` build a single reply.** If a backend streams several alternatives (chunks with different `index`), their text interleaves. Use `streamChat()` and group by `index` for that.
+- **A WebSocket that drops is not resumed either.** A close before output is retried on a new connection; after output it ends the reply with `STREAM_INTERRUPTED`, like HTTP.
 - **`defaultDedupKey` doesn't account for `tools` or `maxTokens`.** Two concurrent requests differing only in those fields share one in-flight stream.
 
 ## Requirements

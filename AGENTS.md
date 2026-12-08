@@ -17,8 +17,8 @@ CogniKit is the frontend half of AI chat **for apps that bring their own backend
 | Package | State |
 |---|---|
 | `packages/core` — `@cognikit/core` | Published (0.1.x). The only package. Main entry is framework-free; `@cognikit/core/react` (`src/react/`) adds the `useChat` hook. |
-| `apps/reference-backend` | Dependency-free Node server speaking the protocol, with scripted scenarios (tools, errors, stalls, …). Hosts the end-to-end tests. Never published. |
-| `apps/playground` | Vite chat page built on `useChat` against the reference backend. |
+| `apps/reference-backend` | Dependency-free Node server speaking the protocol over HTTP/SSE and WebSocket, with scripted scenarios (tools, errors, stalls, …). Hosts the end-to-end tests (the WebSocket ones need Node 22+). Never published. |
+| `apps/playground` | Vite chat page built on `useChat` against the reference backend, with an HTTP/WebSocket toggle. |
 
 Framework bindings are **subpaths of `@cognikit/core`**, not separate packages (ADR 0008 amendment). Agents, models and keys belong to the app's backend, so there is no `@cognikit/agents`. See [ROADMAP.md](./ROADMAP.md) for what's planned and [ADR 0008](./docs/adr/0008-bring-your-own-backend.md) for why. Create a package only when real code goes into it.
 
@@ -26,11 +26,12 @@ Framework bindings are **subpaths of `@cognikit/core`**, not separate packages (
 
 One request, top to bottom (all paths under `packages/core/src`). The full walkthrough — every file, reading order, call chain, tests map, change recipes — is in [docs/codebase-guide.md](./docs/codebase-guide.md).
 
-1. **`stream/pipeline.ts`** — `streamChat()` builds the JSON request body (camelCase, per the protocol), applies request middleware, fetches, checks the HTTP status and retries transient failures (only before any output has been yielded). `runChat()` wraps it and resolves with the assembled reply.
-2. **`stream/sse-parser.ts`** — bytes → SSE events.
-3. **`stream/chunk-decoder.ts`** + **`stream/protocol.ts`** — SSE events → `StreamChunk`s. `protocol.ts` validates each chunk against the spec: off-spec data becomes an `error` chunk (`PARSE_ERROR`/`INVALID_CHUNK`), unknown types are skipped.
-4. **`stream/accumulate.ts`** — folds chunks into tool calls, reasoning blocks and usage. Shared by `runChat()` and `chatMachine`.
-5. **`state/chat-machine.ts`** — XState machine holding multi-turn chat state for UI bindings.
+1. **`stream/pipeline.ts`** — `streamChat()` builds the JSON request body (camelCase, per the protocol), applies request middleware, hands the request to a transport and retries transient failures (only before any output has been yielded). `runChat()` wraps it and resolves with the assembled reply.
+2. **`stream/transport.ts`** — the `Transport` interface and `httpTransport` (default: fetch, status check, SSE or JSON). **`stream/websocket.ts`** — `webSocketTransport`, picked automatically for `ws(s)://` URLs: one shared socket per URL, replies routed by `requestId`, `cancel` on stop.
+3. **`stream/sse-parser.ts`** — bytes → SSE events.
+4. **`stream/chunk-decoder.ts`** + **`stream/protocol.ts`** — SSE events → `StreamChunk`s. `protocol.ts` validates each chunk against the spec: off-spec data becomes an `error` chunk (`PARSE_ERROR`/`INVALID_CHUNK`), unknown types are skipped.
+5. **`stream/accumulate.ts`** — folds chunks into tool calls, reasoning blocks and usage. Shared by `runChat()` and `chatMachine`.
+6. **`state/chat-machine.ts`** — XState machine holding multi-turn chat state for UI bindings.
 
 `types.ts` defines `Message` and `StreamChunk`. Optional add-ons: `middleware.ts`, `stream/retry.ts`, `dedup.ts`, and `decodeResponse` in `protocol.ts` (for `stream: false`).
 
@@ -50,6 +51,7 @@ One request, top to bottom (all paths under `packages/core/src`). The full walkt
 - Dedup: if the first caller stops reading, joined callers' streams end too; the key ignores `tools` and `maxTokens`.
 - Zod schemas as tool `parameters` are not converted — pass JSON Schema.
 - SSE lines ending in a bare CR (no LF) are not split.
+- WebSocket: no auth headers (browser limitation; use the `url` option or cookies); a dropped socket is not resumed mid-reply.
 
 ## What to work on next
 
@@ -82,4 +84,4 @@ pnpm --filter reference-backend test     # end-to-end tests over real HTTP
 pnpm changeset                           # record a change for release
 ```
 
-**Last updated**: 2026-12-01
+**Last updated**: 2026-12-04

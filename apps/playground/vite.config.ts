@@ -14,6 +14,12 @@ export default defineConfig({
         ),
       },
       {
+        find: /^@cognikit\/core\/voice$/,
+        replacement: fileURLToPath(
+          new URL('../../packages/core/src/voice/index.ts', import.meta.url),
+        ),
+      },
+      {
         find: /^@cognikit\/core$/,
         replacement: fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),
       },

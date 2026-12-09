@@ -1,10 +1,11 @@
 {
   "name": "@cognikit/core",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Core runtime for CogniKit.",
   "license": "MIT",
   "private": false,
   "type": "module",
+  "sideEffects": false,
   "homepage": "https://github.com/cognikit-labs/cognikit",
   "repository": {
     "type": "git",
@@ -13,7 +14,19 @@
   "bugs": {
     "url": "https://github.com/cognikit-labs/cognikit/issues"
   },
-  "keywords": ["ai", "chat", "sse", "streaming", "react", "typescript", "frontend", "llm"],
+  "keywords": [
+    "ai",
+    "chat",
+    "sse",
+    "streaming",
+    "react",
+    "typescript",
+    "frontend",
+    "llm",
+    "voice",
+    "webrtc",
+    "websocket"
+  ],
   "publishConfig": {
     "access": "public"
   },
@@ -29,11 +42,16 @@
     "./react": {
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js"
+    },
+    "./voice": {
+      "types": "./dist/voice/index.d.ts",
+      "import": "./dist/voice/index.js"
     }
   },
   "typesVersions": {
     "*": {
-      "react": ["./dist/react/index.d.ts"]
+      "react": ["./dist/react/index.d.ts"],
+      "voice": ["./dist/voice/index.d.ts"]
     }
   },
   "scripts": {
@@ -69,9 +87,22 @@
       "limit": "18 KB"
     },
     {
-      "name": "@cognikit/core/react (ESM, React excluded)",
+      "name": "@cognikit/core/voice (ESM)",
+      "path": "dist/voice/index.js",
+      "limit": "6 KB"
+    },
+    {
+      "name": "@cognikit/core/react useChat (ESM, React excluded)",
       "path": "dist/react/index.js",
+      "import": "{ useChat }",
       "limit": "20 KB",
+      "ignore": ["react"]
+    },
+    {
+      "name": "@cognikit/core/react useVoice (ESM, React excluded)",
+      "path": "dist/react/index.js",
+      "import": "{ useVoice }",
+      "limit": "6 KB",
       "ignore": ["react"]
     }
   ],

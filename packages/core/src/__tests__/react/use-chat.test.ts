@@ -48,7 +48,7 @@ describe('useChat', () => {
     );
   });
 
-  it('the react entry exports only the hook at runtime', () => {
-    expect(Object.keys(reactEntry)).toEqual(['useChat']);
+  it('the react entry exports only the hooks at runtime', () => {
+    expect(Object.keys(reactEntry).sort()).toEqual(['useChat', 'useVoice']);
   });
 });

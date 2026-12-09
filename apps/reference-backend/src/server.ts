@@ -10,11 +10,15 @@
  *
  * Pick a scenario with `?scenario=<name>` on the URL (for WebSocket, on the
  * URL you connect to), or an `x-scenario` header on HTTP. See SCENARIOS below.
+ *
+ * Voice: a scripted voice agent at `/api/voice` (WebSocket), speaking the
+ * voice protocol (docs/voice-protocol.md). See voice.ts.
  */
 
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
+import { type VoiceStats, pickVoiceScenario, serveVoice } from './voice.js';
 import { type WebSocketConnection, acceptWebSocket } from './websocket.js';
 
 export const SCENARIOS = [
@@ -35,6 +39,8 @@ export interface ServerOptions {
   port?: number;
   /** Pause between streamed chunks, in ms. Default 30. */
   delayMs?: number;
+  /** Voice: pause between 100 ms frames of agent audio, in ms. Default 100 (real time). */
+  voicePaceMs?: number;
 }
 
 /** Counters tests use to check what the server saw. */
@@ -46,6 +52,8 @@ export interface ServerStats {
   connections: number;
   /** The last request body received. */
   lastBody: unknown;
+  /** Voice calls. */
+  voice: VoiceStats;
 }
 
 export interface RunningServer {
@@ -53,6 +61,8 @@ export interface RunningServer {
   url: string;
   /** `ws://…/api/chat` */
   wsUrl: string;
+  /** `ws://…/api/voice` */
+  voiceUrl: string;
   stats: ServerStats;
   close: () => Promise<void>;
 }
@@ -337,9 +347,17 @@ async function runScenario(
 /** Start the server. Resolves once it is listening. */
 export function startServer(options: ServerOptions = {}): Promise<RunningServer> {
   const delayMs = options.delayMs ?? 30;
-  const stats: ServerStats = { requests: 0, disconnects: 0, connections: 0, lastBody: undefined };
+  const stats: ServerStats = {
+    requests: 0,
+    disconnects: 0,
+    connections: 0,
+    lastBody: undefined,
+    voice: { connections: 0, audioBytes: 0, lastStart: undefined, received: [] },
+  };
   let flakyCount = 0;
   const isFlakyFailure = () => flakyCount++ % 2 === 0;
+  let flakyVoiceCount = 0;
+  const isFlakyVoiceFailure = () => flakyVoiceCount++ % 2 === 0;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     setCors(req, res);
@@ -407,15 +425,22 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
   const upgraded = new Set<Duplex>();
   server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (url.pathname !== '/api/chat') {
+    if (url.pathname !== '/api/chat' && url.pathname !== '/api/voice') {
       socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
       return;
     }
     const ws = acceptWebSocket(req, socket);
     if (!ws) return;
-    stats.connections++;
     upgraded.add(socket);
     socket.on('close', () => upgraded.delete(socket));
+    if (url.pathname === '/api/voice') {
+      serveVoice(ws, pickVoiceScenario(url.searchParams.get('scenario')), stats.voice, {
+        paceMs: options.voicePaceMs ?? 100,
+        isFlakyFailure: isFlakyVoiceFailure,
+      });
+      return;
+    }
+    stats.connections++;
     const scenario = pickScenario(url.searchParams.get('scenario') ?? 'echo');
     serveWebSocket(ws, scenario, stats, delayMs, isFlakyFailure);
   });
@@ -426,6 +451,7 @@ export function startServer(options: ServerOptions = {}): Promise<RunningServer>
       resolve({
         url: `http://127.0.0.1:${port}/api/chat`,
         wsUrl: `ws://127.0.0.1:${port}/api/chat`,
+        voiceUrl: `ws://127.0.0.1:${port}/api/voice`,
         stats,
         close: () =>
           new Promise<void>((done) => {

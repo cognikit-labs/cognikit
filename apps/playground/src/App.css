@@ -186,3 +186,35 @@ button:disabled {
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tabs button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.screen {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+}
+
+.screen p {
+  margin: 4px 0;
+}
+
+.question {
+  font-weight: 600;
+}
+
+.talk-on {
+  border-color: var(--accent);
+  background: var(--user);
+  color: var(--accent);
+}

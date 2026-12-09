@@ -91,7 +91,8 @@ function abortError(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException('The operation was aborted', 'AbortError');
 }
 
-function frameText(data: unknown): string | undefined {
+/** The text of a WebSocket message, or `undefined` if it isn't text or bytes. */
+export function frameText(data: unknown): string | undefined {
   if (typeof data === 'string') return data;
   if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
   if (ArrayBuffer.isView(data)) return new TextDecoder().decode(data);

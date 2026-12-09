@@ -1,7 +1,7 @@
 /**
  * Just enough of RFC 6455 to serve WebSocket clients without a dependency:
- * the upgrade handshake, text frames (fragmented or not), ping/pong and
- * close. Binary frames are ignored. Not meant for production — use a real
+ * the upgrade handshake, text and binary frames (fragmented or not),
+ * ping/pong and close. Not meant for production — use a real
  * WebSocket library in your backend.
  */
 
@@ -11,6 +11,7 @@ import type { Duplex } from 'node:stream';
 
 const HANDSHAKE_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const TEXT = 0x1;
+const BINARY = 0x2;
 const CLOSE = 0x8;
 const PING = 0x9;
 const PONG = 0xa;
@@ -18,8 +19,10 @@ const PONG = 0xa;
 export interface WebSocketConnection {
   readonly open: boolean;
   send(text: string): void;
+  sendBinary(data: Buffer): void;
   close(code?: number, reason?: string): void;
   onMessage: (text: string) => void;
+  onBinary: (data: Buffer) => void;
   onClose: () => void;
 }
 
@@ -78,6 +81,9 @@ export function acceptWebSocket(
     send(text) {
       if (open) socket.write(encodeFrame(TEXT, Buffer.from(text, 'utf8')));
     },
+    sendBinary(data) {
+      if (open) socket.write(encodeFrame(BINARY, data));
+    },
     close(code = 1000, reason = '') {
       if (!open) return;
       const payload = Buffer.alloc(2 + Buffer.byteLength(reason));
@@ -88,6 +94,7 @@ export function acceptWebSocket(
       socket.end();
     },
     onMessage: () => {},
+    onBinary: () => {},
     onClose: () => {},
   };
 
@@ -113,6 +120,8 @@ export function acceptWebSocket(
         if (!fin) return;
         if (opcode === TEXT || opcode === 0) {
           connection.onMessage(Buffer.concat(fragments).toString('utf8'));
+        } else if (opcode === BINARY) {
+          connection.onBinary(Buffer.concat(fragments));
         }
         fragments = [];
     }

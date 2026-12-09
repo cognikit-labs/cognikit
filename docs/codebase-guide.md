@@ -17,16 +17,18 @@ your UI ──► @cognikit/core ──POST JSON──► your backend ──►
 |---|---|---|
 | `README.md` | What CogniKit is, quick start | **Read** |
 | `docs/protocol.md` | The contract with backends | **Read** |
+| `docs/voice-protocol.md` | The contract with voice agent backends | **Read** before touching `src/voice/` |
 | `packages/core/src/` | The library — all the real code | **Read** (order below) |
 | `AGENTS.md` | Short version of this guide, plus conventions, for AI coding agents | **Read** |
 | `ROADMAP.md` | What's next and what's out of scope | **Read** |
 | `packages/core/README.md` | API reference for every export | Skim |
 | `docs/adr/0008-bring-your-own-backend.md` | Why the project is scoped this way | Skim |
+| `docs/adr/0009-voice-agents.md` | Why voice is in, and why its own protocol | Skim |
 | `docs/architecture/overview.md` | Why the repo is structured this way (packages, build, tests) | Skim |
 | `CONTRIBUTING.md`, `API_GUIDELINES.md`, `DESIGN_PRINCIPLES.md` | How to contribute; naming and API rules; principles | When contributing |
 | `packages/core/src/__tests__/` | Tests (map below) | When changing code |
-| `apps/reference-backend/` | Protocol backend with scripted scenarios; hosts the end-to-end tests | Skim `src/server.ts` |
-| `apps/playground/` | Chat page on `useChat` against the reference backend (`pnpm playground:dev`) | Try it |
+| `apps/reference-backend/` | Protocol backend with scripted scenarios and a scripted voice agent (`src/voice.ts`); hosts the end-to-end tests | Skim `src/server.ts` |
+| `apps/playground/` | Chat and Voice tabs on `useChat`/`useVoice` against the reference backend (`pnpm playground:dev`) | Try it |
 | `.changeset/` | Pending release notes, one file per change | When releasing |
 | `docs/adr/0001`–`0007` | Earlier decisions (0003 is superseded) | When needed |
 | `package.json`, `pnpm-workspace.yaml`, `turbo.json` | Workspace, scripts, task pipeline | When needed |
@@ -39,7 +41,7 @@ your UI ──► @cognikit/core ──POST JSON──► your backend ──►
 
 A library has no `main()`. There are two entry points, depending on the question:
 
-- **"What can users import?"** → `packages/core/src/index.ts` (the main entry, framework-free) and `packages/core/src/react/index.ts` (`@cognikit/core/react`). `packages/core/package.json` `exports` maps them to `dist/index.js` and `dist/react/index.js`, which `tsc -b` builds. If it isn't exported there, it isn't public. Only `src/react/` may import React.
+- **"What can users import?"** → `packages/core/src/index.ts` (the main entry, framework-free), `packages/core/src/voice/index.ts` (`@cognikit/core/voice`, framework-free) and `packages/core/src/react/index.ts` (`@cognikit/core/react`). `packages/core/package.json` `exports` maps them to `dist/index.js`, `dist/voice/index.js` and `dist/react/index.js`, which `tsc -b` builds. If it isn't exported there, it isn't public. Only `src/react/` may import React.
 - **"What happens when a request runs?"** → `streamChat()` in `packages/core/src/stream/pipeline.ts`. Every request starts there; `runChat()` is a wrapper around it.
 
 ## Reading order
@@ -59,6 +61,7 @@ Paths from step 2 on are under `packages/core/src/`.
 | 9 | `react/chat-store.ts`, `react/use-chat.ts` | `useChat`: all logic in the React-free store; the hook only subscribes React to it | 10 min |
 | 10 | `stream/websocket.ts` | The WebSocket transport: shared socket, `requestId` routing, cancel, close handling | As needed |
 | 11 | `stream/retry.ts`, `middleware.ts`, `dedup.ts`, `content.ts`, `id.ts` | Add-ons: retry policy, hooks, request sharing, helpers | As needed |
+| 12 | [`docs/voice-protocol.md`](./voice-protocol.md), then `voice/session.ts`, `voice/websocket.ts`, `voice/webrtc.ts`, `voice/audio.ts` | Voice: the call lifecycle (start/ready/end, reconnects, tool calls), the two transports, Web Audio capture and playback | When working on voice |
 
 ## One request, traced
 
@@ -98,6 +101,11 @@ Unit tests live in `packages/core/src/__tests__/`, one file per module. End-to-e
 | `apps/reference-backend/…/use-chat.e2e.test.ts` | `useChat`'s logic against the real server |
 | `retry.test.ts`, `middleware.test.ts`, `dedup.test.ts` | The add-ons |
 | `content.test.ts`, `types.test.ts`, `index.test.ts` | Helpers, type shapes, exports |
+| `voice/session.test.ts` | Voice session with a fake transport: start/ready, transcript, tool calls, push-to-talk, `end`, reconnect schedule, timeouts |
+| `voice/transports.test.ts` | WebSocket voice transport (fake socket, audio routing, mic gating, `encode`/`decode`) and WebRTC (fake peer connection and `fetch`) |
+| `voice/protocol-audio.test.ts` | Voice event validation; PCM16 conversion and resampling |
+| `react/use-voice.test.ts` | `useVoice` renders (incl. server-side) |
+| `apps/reference-backend/…/voice.e2e.test.ts` | Voice calls against the scripted agent over a real WebSocket: tool round trip, `end`, reconnects, refusals, mic streaming, push-to-talk, barge-in |
 
 ```bash
 pnpm --filter @cognikit/core test                     # all core tests
@@ -134,5 +142,7 @@ pnpm playground:dev                                   # try it by hand at http:/
 **Add a transport** — implement `Transport` (`stream/transport.ts`): `send(request)` yields chunks and calls `request.onActivity()` whenever data arrives; throw to fail the attempt (`retryable: false` for errors a retry can't fix). Retry, timeout, stop and middleware come from the pipeline. `stream/websocket.ts` is the worked example.
 
 **Change validation rules** — `stream/protocol.ts`; keep `docs/protocol.md` ("Chunk types" and "Rules") in sync.
+
+**Add a voice event** — `voice/types.ts` (the union), `voice/protocol.ts` (validate it), `voice/session.ts` (`handleEvent`), `docs/voice-protocol.md`. Unknown types are skipped by older clients, so adding one is backward compatible. Test in `voice/protocol-audio.test.ts` and `voice/session.test.ts`.
 
 **Change the public API** — export from `index.ts` (and `stream/index.ts` for stream modules), document in `packages/core/README.md`, add a changeset.

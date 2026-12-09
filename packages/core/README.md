@@ -26,6 +26,7 @@ import { useChat } from '@cognikit/core/react';
 - **Non-streaming mode** - `stream: false` for a plain JSON reply, decoded into the same chunks
 - **Middleware and dedup** - hook into requests, chunks and errors; share identical in-flight requests
 - **React hook** - `useChat` from `@cognikit/core/react`: messages, status, stop, retry, tool calls (React 18 and 19)
+- **Voice agents** - `useVoice` connects the browser to your voice agent over WebSocket or WebRTC: microphone, agent audio, transcript, tool calls, reconnects (see [Voice](#voice))
 - **No UI dependencies in the main entry** - browsers, Node.js, Deno, Cloudflare Workers; React is only loaded by `@cognikit/core/react`
 
 ---
@@ -410,6 +411,79 @@ useChat({ api: 'wss://api.example.com/chat', transport });
 
 The default transport is HTTP with SSE (`httpTransport`); `transport` also accepts your own implementation of the `Transport` interface. On Node 18–20, which have no global `WebSocket`, pass one: `webSocketTransport({ WebSocket })` from the `ws` package. HTTP-only options (`headers`, `credentials`, `fetch`, `stream: false`) don't apply to WebSockets.
 
+## Voice
+
+`useVoice` connects a page to **your voice agent backend** — whatever runs your speech-to-text, model and text-to-speech. CogniKit handles the browser side: the microphone, playing the agent's audio, the transcript, tool calls the agent asks the page to run, and reconnecting after a drop. The backend speaks the [voice protocol](../../docs/voice-protocol.md): JSON events plus PCM audio over WebSocket (`ws://`, `wss://`), or WebRTC with an SDP offer POSTed to an `http(s)://` URL.
+
+```tsx
+import { useVoice } from '@cognikit/core/react';
+
+function Interview() {
+  const voice = useVoice({
+    // Runs before every connection (and reconnect): create a backend session, return its URL.
+    url: async () => {
+      const { wsUrl, token } = await createVoiceSession();
+      return `${wsUrl}?token=${encodeURIComponent(token)}`;
+    },
+    micMode: 'push-to-talk',
+    // After every `ready`: tell the agent what is on screen.
+    onReady: ({ sendMessage }) => sendMessage({ type: 'screen', question: currentQuestion }),
+    // The agent asks the page to act; the return value goes back as the tool result.
+    onToolCall: async ({ toolCall }) => saveAnswer(JSON.parse(toolCall.function.arguments)),
+    onMessage: (data) => console.log('from the agent', data),
+    onEnd: (end) => console.log('call ended by', end.by),
+  });
+
+  return (
+    <>
+      <button onClick={voice.status === 'connected' ? voice.disconnect : voice.connect}>
+        {voice.status === 'connected' ? 'End call' : 'Start call'}
+      </button>
+      <button onClick={() => voice.setMicEnabled(!voice.micEnabled)}>
+        {voice.micEnabled ? 'Listening…' : 'Tap to talk'}
+      </button>
+      {voice.transcript.map((turn) => (
+        <p key={turn.id}>{turn.role}: {turn.text}</p>
+      ))}
+    </>
+  );
+}
+```
+
+Call `connect()` from a click: browsers only allow audio after a user gesture. It asks for the microphone first; if that is refused, `status` becomes `error` with code `MIC_DENIED` (pass `microphone: false` for a text-and-listen call).
+
+### What `useVoice` returns
+
+| Field | Meaning |
+|---|---|
+| `status` | `idle`, `connecting`, `connected`, `reconnecting`, `ended` or `error` |
+| `agentState` | While connected: `listening`, `thinking` or `speaking` |
+| `transcript` | `{ id, role: 'user' \| 'agent', text, final }[]` — interim speech and agent sentences merged into turns, kept across reconnects |
+| `micEnabled` | Whether the microphone is sent |
+| `error` | Why the call failed (`status === 'error'`) |
+| `end` | How it ended: `{ by: 'agent' \| 'user' \| 'connection', reason? }` |
+| `pendingToolCalls` | Tool calls `onToolCall` left for `addToolResult` |
+| `connect()`, `disconnect()` | Start and end the call |
+| `setMicEnabled(on)` | Mute and unmute (tap to talk) |
+| `sendMessage(data)`, `sendText(text)` | App-defined data; typed input the agent treats like speech. Return `false` when not connected |
+| `addToolResult(id, result)` | Answer a pending tool call |
+
+### Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `url` | — | A URL, or a function returning one (sync or async), called before every connection |
+| `micMode` | `'open'` | `'push-to-talk'`: starts muted, mutes again whenever the agent starts speaking |
+| `microphone` | `true` | `false` for no microphone, or a function returning your own `MediaStream` |
+| `reconnect` | `{ attempts: 3, delays: [1000, 3000, 10000] }` | After a drop without `end`; `false` to turn off |
+| `readyTimeout` | `15000` | A try that doesn't reach `ready` in time counts as failed |
+| `metadata` | — | Sent in every `start` event |
+| `headers` | — | Headers for the WebRTC offer request |
+| `transport`, `audio` | by URL; Web Audio | Custom or configured transport (`webSocketVoiceTransport`, `webRtcVoiceTransport`); audio I/O for WebSocket calls |
+| `onReady`, `onToolCall`, `onMessage`, `onEvent`, `onEnd`, `onError` | — | Callbacks; the latest ones are always used |
+
+Outside React, `createVoiceSession(() => options)` from `@cognikit/core/voice` gives the same state and actions with `subscribe`/`getSnapshot`.
+
 ## Connecting Your Own Backend
 
 The full contract is in the [protocol spec](../../docs/protocol.md), with copy-paste backends for Web-standard JS (Next.js, Hono, Bun, Workers), Express and FastAPI. In short:
@@ -419,6 +493,7 @@ The full contract is in the [protocol spec](../../docs/protocol.md), with copy-p
 - **Non-streaming response:** `{ "message": { "content", "toolCalls?", "reasoning?" }, "finishReason?", "usage?" }`.
 - **Errors:** an HTTP status before streaming (4xx is not retried; 429/5xx are), or an `error` chunk mid-stream.
 - **WebSocket instead of HTTP:** the same JSON, one message per frame, tagged with `requestId` — see [WebSocket](#websocket).
+- **Voice agents:** a separate, call-shaped protocol — see the [voice protocol](../../docs/voice-protocol.md).
 
 ### Lower-level APIs
 
@@ -511,6 +586,19 @@ decodeResponse({ message: { content: 'Hi' } });
 |--------|-------------|
 | `useChat(options)` | Chat state and actions for a React component (see [React](#react)) |
 | `UseChatOptions`, `UseChatHelpers`, `ChatSnapshot`, `ChatStatus` | Its types |
+| `useVoice(options)` | A voice call with your voice agent (see [Voice](#voice)) |
+| `UseVoiceHelpers`, `VoiceOptions`, `VoiceSnapshot`, `VoiceStatus`, `VoiceTurn`, `VoiceEnd`, `AgentState` | Its types |
+
+### Voice (`@cognikit/core/voice`)
+
+| Export | Description |
+|--------|-------------|
+| `createVoiceSession(getOptions)` | The framework-free session behind `useVoice` |
+| `webSocketVoiceTransport(options?)` | Voice over WebSocket; `encode`/`decode` adapt a backend with its own JSON messages; `decodeFrame`/`encodeAudio` adapt another wire format (e.g. protobuf), see the voice protocol's section 7 |
+| `webRtcVoiceTransport(options?)` | Voice over WebRTC: `iceServers`, `fetch`, `playAudio` |
+| `createBrowserAudio()`, `VoiceAudio` | Web Audio microphone capture (16 kHz PCM16) and playback; the interface to replace it |
+| `decodeVoiceEvent`, `decodeVoiceMessage` | Validate agent events (`INVALID_EVENT`, `PARSE_ERROR`) |
+| `floatToPcm16`, `pcm16ToFloat`, `createResampler` | Audio helpers |
 
 ---
 
@@ -519,6 +607,8 @@ decodeResponse({ message: { content: 'Hi' } });
 - **A stream that drops after output has arrived is not resumed.** Retries only cover failures before any text or tool-call chunk was delivered; afterwards the stream ends with an `error` chunk, `code: 'STREAM_INTERRUPTED'`. Show the partial reply and let the user retry.
 - **`runChat()` and `chatMachine` build a single reply.** If a backend streams several alternatives (chunks with different `index`), their text interleaves. Use `streamChat()` and group by `index` for that.
 - **A WebSocket that drops is not resumed either.** A close before output is retried on a new connection; after output it ends the reply with `STREAM_INTERRUPTED`, like HTTP.
+- **Voice over WebSocket sends raw PCM16 only** (no Opus), and its echo cancellation depends on the browser; prefer push-to-talk, or WebRTC for hands-free calls.
+- **A voice call that drops is resumed as a new connection**, not mid-utterance: the app re-sends its state in `onReady`.
 - **`defaultDedupKey` doesn't account for `tools` or `maxTokens`.** Two concurrent requests differing only in those fields share one in-flight stream.
 
 ## Requirements

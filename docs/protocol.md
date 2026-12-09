@@ -9,6 +9,8 @@ frontend (@cognikit/core)  ──POST JSON──►  your backend  ──►  an
 
 The request body and the chunks are the protocol. They travel over HTTP with Server-Sent Events (sections 1–4) or, if your backend already speaks WebSocket, over a WebSocket ([section 5](#5-websocket)) — the same JSON either way.
 
+Building a **voice agent**? Its calls use a separate protocol, with audio: see [voice-protocol.md](./voice-protocol.md).
+
 Your backend owns everything else: API keys, model choice, prompts, tools, auth, rate limits. The frontend never talks to a model provider.
 
 ## 1. Request

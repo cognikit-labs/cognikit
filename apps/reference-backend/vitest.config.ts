@@ -9,6 +9,7 @@ export default defineConfig({
     // Test against core's source, so no build step is needed.
     alias: [
       { find: /^@cognikit\/core\/react$/, replacement: core('react/index.ts') },
+      { find: /^@cognikit\/core\/voice$/, replacement: core('voice/index.ts') },
       { find: /^@cognikit\/core$/, replacement: core('index.ts') },
     ],
   },

@@ -15,13 +15,16 @@ function reachable(entry: string, seen = new Set<string>()): Set<string> {
   return seen;
 }
 
-describe('main entry stays framework-free', () => {
-  it('nothing reachable from src/index.ts imports React or src/react', () => {
-    const files = [...reachable(path.join(SRC, 'index.ts'))];
-    expect(files.length).toBeGreaterThan(10);
-    for (const file of files) {
-      expect(path.relative(SRC, file)).not.toMatch(/^react\//);
-      expect(readFileSync(file, 'utf8')).not.toMatch(/from\s+'react(-dom)?(\/[^']*)?'/);
-    }
-  });
+describe('main and voice entries stay framework-free', () => {
+  it.each(['index.ts', 'voice/index.ts'])(
+    'nothing reachable from src/%s imports React or src/react',
+    (entry) => {
+      const files = [...reachable(path.join(SRC, entry))];
+      expect(files.length).toBeGreaterThan(5);
+      for (const file of files) {
+        expect(path.relative(SRC, file)).not.toMatch(/^react\//);
+        expect(readFileSync(file, 'utf8')).not.toMatch(/from\s+'react(-dom)?(\/[^']*)?'/);
+      }
+    },
+  );
 });

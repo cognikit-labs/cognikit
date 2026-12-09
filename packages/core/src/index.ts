@@ -1,6 +1,6 @@
 // Public API of @cognikit/core.
 
-export const VERSION = '0.1.4';
+export const VERSION = '0.1.5';
 
 export type {
   // Primitives
@@ -46,6 +46,11 @@ export type {
   StreamMiddleware,
   RequestContext,
   RequestTransform,
+  Transport,
+  TransportRequest,
+  WebSocketTransportOptions,
+  WebSocketConstructor,
+  WebSocketLike,
 } from './stream/index.js';
 export {
   // SSE parsing
@@ -64,6 +69,9 @@ export {
   streamChat,
   runChat,
   DEFAULT_TIMEOUT,
+  // Transports
+  httpTransport,
+  webSocketTransport,
   // Middleware
   authMiddleware,
   debugMiddleware,

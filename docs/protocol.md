@@ -7,6 +7,10 @@ frontend (@cognikit/core)  ──POST JSON──►  your backend  ──►  an
                            ◄──SSE chunks──
 ```
 
+The request body and the chunks are the protocol. They travel over HTTP with Server-Sent Events (sections 1–4) or, if your backend already speaks WebSocket, over a WebSocket ([section 5](#5-websocket)) — the same JSON either way.
+
+Building a **voice agent**? Its calls use a separate protocol, with audio: see [voice-protocol.md](./voice-protocol.md).
+
 Your backend owns everything else: API keys, model choice, prompts, tools, auth, rate limits. The frontend never talks to a model provider.
 
 ## 1. Request
@@ -148,9 +152,95 @@ Only `message` is required. The client turns this into the same chunks a stream 
 
 Error bodies for non-2xx responses can be any text; the first 200 characters appear in the client's error message.
 
-## 5. Backend examples
+## 5. WebSocket
 
-A complete, runnable backend covering every case in this spec — text, tool calls, reasoning, keep-alives, errors, retries — is in [`apps/reference-backend`](../apps/reference-backend/src/server.ts) (plain Node, no dependencies).
+For backends that already run on WebSocket. The frontend picks it when `api` starts with `ws://` or `wss://`:
+
+```ts
+useChat({ api: 'wss://api.example.com/chat' });
+```
+
+The messages are the same JSON as over HTTP, one per text frame, plus a `requestId` so several requests can share one socket:
+
+```
+client → {"type":"request","requestId":"r1","messages":[…],"stream":true}
+server → {"requestId":"r1","type":"text-delta","textDelta":"Hello"}
+server → {"requestId":"r1","type":"finish","finishReason":"stop"}
+client → {"type":"cancel","requestId":"r1"}          (only if the user presses stop)
+```
+
+| Rule | Details |
+|---|---|
+| Request | `{"type":"request","requestId", …}` with every field of the [HTTP body](#1-request). |
+| Reply | Chunks from [section 2](#chunk-types), each with the request's `requestId`. A frame without `requestId` goes to the oldest open request — fine if you answer one request at a time. |
+| End of a reply | A `finish` chunk without `index`, or an `error` chunk. With several choices (`index`), send `{"type":"done","requestId"}` after the last `finish`. |
+| Cancel | On `{"type":"cancel","requestId"}`, stop generating. Frames for it that arrive later are ignored. |
+| Connection | One socket per URL, opened on the first request and closed after 30 s with nothing in flight. Close codes `1008`, `1003` and `4000`–`4499` are not retried (use them for auth failures); any other close before output is retried, after output it ends the reply with `STREAM_INTERRUPTED`. |
+| Auth | Browsers can't set headers on a WebSocket. Use a cookie, or a token in the URL: pass `webSocketTransport({ url })` a function that returns the URL with a fresh token; it runs on every connect. |
+| Timeout | Same silence `timeout` as HTTP. Any frame counts as activity, so during long pauses send one the client ignores, e.g. `{"type":"keep-alive"}`. |
+
+**Already have a WebSocket API with its own messages?** Map them on the frontend instead of changing the backend:
+
+```ts
+import { webSocketTransport } from '@cognikit/core';
+
+// Create once (module scope or useMemo) so requests share the connection.
+const transport = webSocketTransport({
+  encode: ({ requestId, body }) => JSON.stringify({ action: 'ask', id: requestId, history: body.messages }),
+  decode: (message) => {
+    const m = message as { event: string; token?: string };
+    if (m.event === 'token') return [{ type: 'text-delta', textDelta: m.token ?? '' }];
+    if (m.event === 'end') return [{ type: 'finish', finishReason: 'stop' }];
+    return []; // ignore everything else
+  },
+});
+
+useChat({ api: 'wss://api.example.com/socket', transport });
+```
+
+`decode` returns CogniKit chunks; a reply ends when it returns an `error` chunk or a `finish` without `index`. Validation of the chunks you return is up to you. On Node 18–20, which have no global `WebSocket`, pass one: `webSocketTransport({ WebSocket })` from the `ws` package.
+
+### Python (FastAPI)
+
+```python
+import asyncio, json
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+app = FastAPI()
+
+@app.websocket("/api/chat")
+async def chat(ws: WebSocket):
+    await ws.accept()
+    running: dict[str, asyncio.Task] = {}
+
+    async def reply(request_id: str, body: dict):
+        send = lambda chunk: ws.send_text(json.dumps({**chunk, "requestId": request_id}))
+        try:
+            async for text in generate_reply(body["messages"]):
+                await send({"type": "text-delta", "textDelta": text})
+            await send({"type": "finish", "finishReason": "stop"})
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            await send({"type": "error", "error": "Generation failed"})
+        finally:
+            running.pop(request_id, None)
+
+    try:
+        while True:
+            frame = json.loads(await ws.receive_text())
+            if frame.get("type") == "request":
+                running[frame["requestId"]] = asyncio.create_task(reply(frame["requestId"], frame))
+            elif frame.get("type") == "cancel" and frame["requestId"] in running:
+                running[frame["requestId"]].cancel()
+    except WebSocketDisconnect:
+        for task in running.values():
+            task.cancel()
+```
+
+## 6. Backend examples
+
+A complete, runnable backend covering every case in this spec — text, tool calls, reasoning, keep-alives, errors, retries, over HTTP and WebSocket — is in [`apps/reference-backend`](../apps/reference-backend/src/server.ts) (plain Node, no dependencies).
 
 Each example below streams a reply from `generateReply(messages)` — your code that calls a model, an agent, or anything else and yields text pieces.
 
@@ -244,4 +334,5 @@ async def chat(request: Request):
 - [ ] Errors you can detect before streaming use an HTTP status; errors mid-stream use an `error` chunk.
 - [ ] Generation stops when the client disconnects.
 - [ ] Pauses longer than a few seconds (slow tools, long thinking) send `: keep-alive` comments, so clients don't time out.
+- [ ] WebSocket: every reply frame carries its `requestId`; a reply ends with `finish` or `error`; `cancel` stops generation.
 - [ ] Check it against the [reference backend's end-to-end tests](../apps/reference-backend/src/__tests__/e2e.test.ts) or the playground (`pnpm playground:dev`).

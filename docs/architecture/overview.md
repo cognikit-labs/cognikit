@@ -106,7 +106,7 @@ A Vue or Svelte binding would reuse the same store with its own reactivity primi
 
 Possibilities, not commitments — the [Roadmap](../../ROADMAP.md) has what's planned.
 
-- **Other transports.** The protocol uses one-way SSE over plain HTTP, which every backend stack supports. A WebSocket transport would only be added inside `@cognikit/core`, and specified in the protocol, if real use cases need the backend to push without a request.
+- **Other transports.** The protocol is carried by HTTP with SSE (default) or WebSocket (`stream/websocket.ts`), both behind the `Transport` interface (`stream/transport.ts`); retry, timeout, stop and middleware sit above it. A backend-initiated push (messages without a request) would need new protocol rules first. WebRTC (real-time audio) is out of scope until voice is on the roadmap.
 - **Other frameworks.** The chat store holds all hook logic, so Vue or Svelte bindings would be thin subpaths (`@cognikit/core/vue`) over it, added only on demand.
 - **React Server Components.** `@cognikit/core/react` may later offer server-component-friendly primitives.
 
@@ -127,4 +127,4 @@ Possibilities, not commitments — the [Roadmap](../../ROADMAP.md) has what's pl
 
 ---
 
-*Last updated: 2026-12-02*
+*Last updated: 2026-12-04*

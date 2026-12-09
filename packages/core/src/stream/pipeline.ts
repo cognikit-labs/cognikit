@@ -30,17 +30,17 @@ import {
   usageFromChunk,
 } from './accumulate.js';
 import type { ReasoningBlock } from './accumulate.js';
-import { readStreamChunks } from './chunk-decoder.js';
-import { decodeResponse } from './protocol.js';
 import {
   DEFAULT_RETRY_CONFIG,
   calculateBackoff,
   errorFromException,
-  errorFromResponse,
   isRetryableError,
   sleep,
 } from './retry.js';
 import type { RetryConfig, RetryableError } from './retry.js';
+import { httpTransport } from './transport.js';
+import type { Transport } from './transport.js';
+import { defaultWebSocketTransport, isWebSocketUrl } from './websocket.js';
 
 /** `ChatOptions` plus pipeline-only settings. */
 export interface StreamPipelineOptions extends ChatOptions {
@@ -49,8 +49,14 @@ export interface StreamPipelineOptions extends ChatOptions {
   middleware?: StreamMiddleware[];
   /** Share one in-flight request between identical concurrent calls. */
   dedupCache?: ReturnType<typeof import('../dedup.js').createDedupCache>;
-  /** `fetch` implementation to use (SSR, auth wrappers, tests). Default: the global `fetch`. */
+  /** `fetch` implementation for the default HTTP transport (SSR, auth wrappers, tests). Default: the global `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * How requests reach the backend. Default: HTTP with SSE, or a shared
+   * WebSocket when `api` starts with `ws://` or `wss://`. Pass
+   * `webSocketTransport({ … })` to configure the WebSocket, or your own.
+   */
+  transport?: Transport;
 }
 
 /** Default for `ChatOptions.timeout`: longest silence from the backend, in ms. */
@@ -124,22 +130,17 @@ function buildHeaders(options: StreamPipelineOptions): Record<string, string> {
   return { 'Content-Type': 'application/json', Accept: accept, ...options.headers };
 }
 
-async function validateResponse(response: Response): Promise<void> {
-  if (response.ok) return;
-  const body = await response.text().catch(() => '<unreadable>');
-  if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-    throw Object.assign(
-      new Error(`HTTP ${response.status}: ${response.statusText} — ${body.slice(0, 200)}`),
-      { status: response.status, retryable: false },
-    );
-  }
-  throw errorFromResponse(response, body);
+/** Pick the transport: the `transport` option, else WebSocket for ws(s) URLs, else HTTP. */
+function resolveTransport(options: StreamPipelineOptions, url: string): Transport {
+  if (options.transport) return options.transport;
+  if (isWebSocketUrl(url)) return defaultWebSocketTransport();
+  return httpTransport(options.fetch);
 }
 
 /**
- * One HTTP round trip. A per-attempt AbortController combines the caller's
- * signal with the silence timeout; the timer is paused while the consumer
- * handles a chunk, so slow consumers never cause a timeout.
+ * One attempt. A per-attempt AbortController combines the caller's signal
+ * with the silence timeout; the timer is paused while the consumer handles a
+ * chunk, so slow consumers never cause a timeout.
  */
 async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<StreamChunk> {
   const body = buildRequestBody(options);
@@ -168,49 +169,25 @@ async function* executeRequest(options: StreamPipelineOptions): AsyncGenerator<S
   };
 
   const mw = options.middleware;
-  let api = options.api;
-  let init: RequestInit = {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    ...(options.credentials ? { credentials: options.credentials } : {}),
+  let request = {
+    url: options.api,
+    init: {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      ...(options.credentials ? { credentials: options.credentials } : {}),
+    } as RequestInit,
+    body,
   };
   if (mw?.length) {
-    const result = applyRequestMiddleware(mw, { url: api, init, body });
-    api = result.url;
-    init = result.init;
+    request = applyRequestMiddleware(mw, request);
   }
 
   try {
     arm();
-    const response = await (options.fetch ?? fetch)(api, { ...init, signal: attempt.signal });
-    await validateResponse(response);
-
-    if (options.stream === false) {
-      // Same chunks as a stream would give, all at once.
-      const json = (await response.json()) as Record<string, unknown>;
-      pause();
-      for (const chunk of decodeResponse(json)) {
-        yield chunk;
-      }
-      return;
-    }
-
-    if (!response.body) {
-      throw new Error('Response body is empty — expected a ReadableStream');
-    }
-
-    // Every network read restarts the silence timer.
-    const watched = response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(bytes, controller) {
-          arm();
-          controller.enqueue(bytes);
-        },
-      }),
-      { signal: attempt.signal },
-    );
-    for await (const chunk of readStreamChunks(watched, attempt.signal)) {
+    const transport = resolveTransport(options, request.url);
+    const chunks = transport.send({ ...request, signal: attempt.signal, onActivity: arm });
+    for await (const chunk of chunks) {
       pause();
       yield chunk;
       arm();

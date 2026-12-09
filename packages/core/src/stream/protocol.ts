@@ -57,7 +57,7 @@ function finishReason(value: unknown): FinishChunk['finishReason'] {
 }
 
 /** Validate a tool call object; returns `null` if a required field is missing. */
-function toolCall(value: unknown): ToolCall | null {
+export function decodeToolCall(value: unknown): ToolCall | null {
   if (!isObject(value) || !isString(value.id) || !isObject(value.function)) return null;
   const fn = value.function;
   if (!isString(fn.name)) return null;
@@ -91,7 +91,7 @@ export function decodeChunkPayload(payload: Json, raw: string): StreamChunk[] {
       ];
 
     case 'tool-call': {
-      const call = toolCall(payload.toolCall);
+      const call = decodeToolCall(payload.toolCall);
       if (!call)
         return [invalid('tool-call needs "toolCall.id" and "toolCall.function.name"', raw)];
       return [{ type: 'tool-call', toolCall: call, ...index(payload) }];
@@ -203,7 +203,7 @@ export function decodeResponse(body: unknown): StreamChunk[] {
     chunks.push({ type: 'text-delta', textDelta: message.content });
   }
   for (const value of Array.isArray(message.toolCalls) ? message.toolCalls : []) {
-    const call = toolCall(value);
+    const call = decodeToolCall(value);
     chunks.push(call ? { type: 'tool-call', toolCall: call } : invalid('bad tool call', raw));
   }
 

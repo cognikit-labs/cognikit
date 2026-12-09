@@ -40,6 +40,24 @@ This roadmap is deliberately short. Each phase ends with something people can us
 | 5 | End-to-end tests against the reference backend over real HTTP (core and `useChat`'s logic) | ✅ |
 | 6 | DOM tests of `useChat` re-rendering (jsdom + Testing Library) | 📋 |
 | 7 | Publish `@cognikit/core` with `@cognikit/core/react` | 📋 |
+| 8 | WebSocket transport: the same protocol over `ws(s)://` for backends that already use sockets, plus `encode`/`decode` to adapt existing socket APIs | ✅ |
+
+---
+
+## Phase 2b: Voice agents 🔄 In progress
+
+**Goal:** a page talks to the app's own voice agent backend with one hook. Why now: [ADR 0009](./docs/adr/0009-voice-agents.md).
+
+**Deliverable:** `useVoice` in `@cognikit/core/react`, the session and transports in `@cognikit/core/voice`, and the [voice protocol](./docs/voice-protocol.md).
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Voice protocol: events, WebSocket (PCM16) and WebRTC (offer/answer + data channel), Pipecat mapping | ✅ |
+| 2 | `createVoiceSession` / `useVoice`: microphone, push-to-talk, transcript, tool calls, `end`, reconnects | ✅ |
+| 3 | WebSocket and WebRTC transports; Web Audio capture (16 kHz) and playback with barge-in | ✅ |
+| 4 | Scripted voice agent in the reference backend, end-to-end tests, playground Voice tab | ✅ |
+| 5 | Test WebRTC against a real backend (first user's agent) | 📋 |
+| 6 | Opus over WebSocket, if PCM bandwidth becomes a problem | 📋 |
 
 ---
 
@@ -76,7 +94,6 @@ This roadmap is deliberately short. Each phase ends with something people can us
 - Artifacts (code, charts, documents rendered beside the chat)
 - A stream inspector for debugging what a backend sends
 - Vue and Svelte bindings on top of the same core
-- Voice input and output
 - A starter CLI
 
 ## Not planned
@@ -93,4 +110,4 @@ These belong in the backend, which CogniKit deliberately leaves to you:
 
 **Status:** ✅ Complete · 🔄 In progress · 📋 Planned
 
-**Last updated:** 2026-12-01
+**Last updated:** 2026-12-08
